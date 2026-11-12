@@ -4,6 +4,22 @@ import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 
+const BAD_CREDENTIALS = 'Identifiants incorrects';
+const UNREACHABLE = 'Connexion au serveur impossible, réessaie.';
+const RATE_LIMITED = 'Trop de tentatives, attends une minute avant de réessayer.';
+
+/**
+ * Message d'erreur de connexion : trop de tentatives (429), identifiants refusés (autre 4xx),
+ * sinon serveur injoignable ou en panne (réseau, 5xx, erreur levée).
+ */
+export function loginErrorMessage(err: { status?: number; code?: string; name?: string } | null | undefined): string {
+  const status = typeof err?.status === 'number' ? err.status : 0;
+  if (status === 429 || (err?.code ?? '').startsWith('over_')) return RATE_LIMITED;
+  if (err?.name === 'AuthRetryableFetchError') return UNREACHABLE;
+  if (status >= 400 && status < 500) return BAD_CREDENTIALS;
+  return UNREACHABLE;
+}
+
 export function LoginForm() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -14,17 +30,24 @@ export function LoginForm() {
     const form = new FormData(e.currentTarget);
     setBusy(true);
     setError(null);
-    const { error: err } = await createClient().auth.signInWithPassword({
-      email: String(form.get('email') ?? '').trim(),
-      password: String(form.get('password') ?? ''),
-    });
-    if (err) {
-      setError('Identifiants incorrects');
-      setBusy(false);
-      return;
+    let navigating = false;
+    try {
+      const { error: err } = await createClient().auth.signInWithPassword({
+        email: String(form.get('email') ?? '').trim(),
+        password: String(form.get('password') ?? ''),
+      });
+      if (err) setError(loginErrorMessage(err));
+      else {
+        router.replace('/');
+        router.refresh();
+        navigating = true;
+      }
+    } catch (err) {
+      setError(loginErrorMessage(err as { status?: number }));
+    } finally {
+      // le bouton n'est jamais laissé désactivé, sauf pendant la redirection après succès
+      if (!navigating) setBusy(false);
     }
-    router.replace('/');
-    router.refresh();
   }
 
   return (

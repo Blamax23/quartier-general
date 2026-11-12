@@ -15,13 +15,16 @@ export interface OfficeInit {
   tools: ToolRow[];
 }
 
+/** Événement rangé par le store : `id` croissant, clé React stable même pour deux événements identiques. */
+export type LoggedEvent = OfficeEvent & { readonly id: number };
+
 export interface OfficeStore {
   me: OfficeMe;
   connected: Set<ToolId>;
   getName(id: AgentId): string;
   getLook(id: AgentId): Look;
-  journal(): OfficeEvent[];
-  feed(): OfficeEvent[];
+  journal(): LoggedEvent[];
+  feed(): LoggedEvent[];
   pushEvent(e: OfficeEvent): void;
   apply(change: RowChange): void;
   setNameLocal(id: AgentId, name: string): () => void;
@@ -41,8 +44,9 @@ export function createOfficeStore(init: OfficeInit): OfficeStore {
   const connected = new Set<ToolId>();
   for (const t of init.tools) if (t.connected && TOOL_IDS.has(t.tool_id)) connected.add(t.tool_id as ToolId);
 
-  let work: OfficeEvent[] = []; // plus récent d'abord
-  let recent: OfficeEvent[] = []; // plus ancien d'abord
+  let work: LoggedEvent[] = []; // plus récent d'abord
+  let recent: LoggedEvent[] = []; // plus ancien d'abord
+  let nextId = 1;
   let ver = 0;
   const subs = new Set<() => void>();
   const notify = () => {
@@ -57,7 +61,8 @@ export function createOfficeStore(init: OfficeInit): OfficeStore {
     getLook: (id) => looks[id],
     journal: () => work,
     feed: () => recent,
-    pushEvent(e) {
+    pushEvent(ev) {
+      const e: LoggedEvent = { ...ev, id: nextId++ };
       if (e.kind === 'work') work = [e, ...work].slice(0, JOURNAL_MAX);
       recent = [...recent, e].slice(-FEED_SIZE);
       notify();

@@ -3,8 +3,8 @@
 import type { AgentId } from "@/data/agents";
 import { PROFILES } from "@/data/profiles";
 import { ROOMS, type RoomId } from "@/data/rooms";
-import type { OfficeStore } from "@/office/store";
-import type { AgentState, OfficeEvent } from "@/sim/source";
+import type { LoggedEvent, OfficeStore } from "@/office/store";
+import type { AgentState } from "@/sim/source";
 import { AGENT_BY_ID, WINGS, agentsOfWing, dotState, roomLabel } from "./agentInfo";
 import { hhmm, useStoreVersion, useTick } from "./hooks";
 
@@ -92,7 +92,7 @@ export function PolesMenu({ agents, onPulseRoom }: PolesMenuProps) {
 }
 
 /** Journal : les derniers événements de travail, jamais les pauses. */
-export function JournalMenu({ events }: { events: readonly OfficeEvent[] }) {
+export function JournalMenu({ events }: { events: readonly LoggedEvent[] }) {
   const work = events.filter((e) => e.kind === "work");
   return (
     <div className="hq-card hq-menu" role="region" aria-label="Journal">
@@ -100,8 +100,8 @@ export function JournalMenu({ events }: { events: readonly OfficeEvent[] }) {
         <div className="log">Aucune activité de travail pour l’instant.</div>
       ) : (
         <ul className="logs">
-          {work.map((e, i) => (
-            <li className="log" key={`${e.at.getTime()}-${i}`}>
+          {work.map((e) => (
+            <li className="log" key={e.id}>
               <b>{hhmm(e.at)}</b>
               {e.text}
             </li>

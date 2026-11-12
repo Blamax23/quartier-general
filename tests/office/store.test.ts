@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, expect, it, vi } from 'vitest';
 import { AGENTS } from '@/data/agents';
-import { mergeOverrides, subscribeRealtime } from '@/office/customization';
+import { mergeOverrides, readCustomizations, subscribeRealtime } from '@/office/customization';
 import { createOfficeStore } from '@/office/store';
 import type { OfficeEvent } from '@/sim/types';
 
@@ -59,6 +59,17 @@ describe('createOfficeStore', () => {
     const s = mk();
     [ev('work', 1), ev('life', 2), ev('work', 3), ev('life', 4)].forEach((e) => s.pushEvent(e));
     expect(s.feed().map((e) => e.text)).toEqual(['e2', 'e3', 'e4']);
+  });
+  it('chaque événement reçoit un id croissant, même identique dans la même milliseconde', () => {
+    const s = mk();
+    const same = (): OfficeEvent => ({ at: new Date(5), kind: 'work', text: 'pareil' });
+    s.pushEvent(same());
+    s.pushEvent(same());
+    s.pushEvent(same());
+    const ids = s.feed().map((e) => e.id);
+    expect(new Set(ids).size).toBe(3);
+    expect([...ids].sort((a, b) => a - b)).toEqual(ids);
+    expect(new Set(s.journal().map((e) => e.id)).size).toBe(3);
   });
   it('apply d’un prénom notifie les abonnés et met la version à jour', () => {
     const s = mk();
@@ -168,5 +179,138 @@ describe('subscribeRealtime', () => {
     expect(onChange).toHaveBeenCalledWith({ table: 'tool_connections', row: { tool_id: 'github', connected: true } });
     off();
     expect(client.removeChannel).toHaveBeenCalledWith(channel);
+  });
+
+  function fakeChannel() {
+    const handlers: { filter: any; cb: (p: any) => void }[] = [];
+    let status: ((s: string) => void) | null = null;
+    const channel: any = {
+      on: vi.fn((_t: string, filter: any, cb: any) => { handlers.push({ filter, cb }); return channel; }),
+      subscribe: vi.fn((cb?: (s: string) => void) => { status = cb ?? null; return channel; }),
+    };
+    const client: any = { channel: vi.fn(() => channel), removeChannel: vi.fn() };
+    const emit = (table: string, row: any) =>
+      handlers.filter((h) => h.filter.table === table && h.filter.event === 'UPDATE').forEach((h) => h.cb({ new: row }));
+    return { client, channel, emit, status: (s: string) => status?.(s) };
+  }
+  function fakeDoc() {
+    const listeners = new Set<() => void>();
+    const doc = {
+      visibilityState: 'visible' as DocumentVisibilityState,
+      addEventListener: vi.fn((_t: string, cb: () => void) => listeners.add(cb)),
+      removeEventListener: vi.fn((_t: string, cb: () => void) => listeners.delete(cb)),
+    };
+    const fire = (v: DocumentVisibilityState) => {
+      doc.visibilityState = v;
+      for (const l of [...listeners]) l();
+    };
+    return { doc, fire, listeners };
+  }
+  const rows = {
+    overrides: [{ agent_id: 'lucas', wing: 'video' as const, name: 'Lucien', look: null }],
+    tools: [{ tool_id: 'github', connected: false }],
+  };
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it('relit les deux tables après une reconnexion (SUBSCRIBED suivant), pas au premier abonnement', async () => {
+    const f = fakeChannel();
+    const d = fakeDoc();
+    const resync = vi.fn(async () => rows);
+    const onChange = vi.fn();
+    const off = subscribeRealtime(f.client, onChange, { resync, doc: d.doc });
+    f.status('SUBSCRIBED');
+    await flush();
+    expect(resync).not.toHaveBeenCalled();
+    f.status('CHANNEL_ERROR');
+    f.status('SUBSCRIBED');
+    await flush();
+    expect(resync).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith({ table: 'agent_overrides', row: rows.overrides[0] });
+    expect(onChange).toHaveBeenCalledWith({ table: 'tool_connections', row: rows.tools[0] });
+    off();
+  });
+
+  it('relit quand l’onglet redevient visible, et plus du tout après nettoyage', async () => {
+    const f = fakeChannel();
+    const d = fakeDoc();
+    const resync = vi.fn(async () => rows);
+    const onChange = vi.fn();
+    const off = subscribeRealtime(f.client, onChange, { resync, doc: d.doc });
+    d.fire('hidden');
+    await flush();
+    expect(resync).not.toHaveBeenCalled();
+    d.fire('visible');
+    await flush();
+    expect(resync).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledTimes(2);
+    off();
+    expect(d.listeners.size).toBe(0);
+    d.fire('visible');
+    f.status('SUBSCRIBED');
+    f.status('SUBSCRIBED');
+    await flush();
+    expect(resync).toHaveBeenCalledTimes(1);
+  });
+
+  it('une relecture qui croise un changement temps réel est refaite (jamais de valeur périmée)', async () => {
+    const f = fakeChannel();
+    const d = fakeDoc();
+    let n = 0;
+    const resync = vi.fn(async () => {
+      n++;
+      // la première lecture voit l'ancien état, et un changement arrive pendant qu'elle court
+      if (n === 1) {
+        f.emit('agent_overrides', { agent_id: 'lucas', wing: 'video', name: 'Neuf', look: null });
+        return { overrides: [{ agent_id: 'lucas', wing: 'video' as const, name: 'Vieux', look: null }], tools: [] };
+      }
+      return { overrides: [{ agent_id: 'lucas', wing: 'video' as const, name: 'Neuf', look: null }], tools: [] };
+    });
+    const names: (string | null)[] = [];
+    subscribeRealtime(f.client, (c) => { if (c.table === 'agent_overrides') names.push(c.row.name); }, { resync, doc: d.doc });
+    d.fire('visible');
+    await flush();
+    await flush();
+    expect(resync).toHaveBeenCalledTimes(2);
+    expect(names).toEqual(['Neuf', 'Neuf']);
+  });
+
+  it('une relecture en échec est ignorée sans casser l’abonnement', async () => {
+    const f = fakeChannel();
+    const d = fakeDoc();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const resync = vi.fn(async () => { throw new Error('réseau'); });
+      const onChange = vi.fn();
+      subscribeRealtime(f.client, onChange, { resync, doc: d.doc });
+      d.fire('visible');
+      await flush();
+      expect(onChange).not.toHaveBeenCalled();
+      f.emit('tool_connections', { tool_id: 'github', connected: true });
+      expect(onChange).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+describe('readCustomizations', () => {
+  it('lit agent_overrides et tool_connections avec un faux client', async () => {
+    const from = vi.fn((t: string) => ({
+      select: vi.fn(async () => ({
+        data: t === 'agent_overrides' ? [{ agent_id: 'lucas', wing: 'video', name: 'Luc', look: { shirt: '#123456' } }] : [{ tool_id: 'github', connected: 1 }],
+        error: null,
+      })),
+    }));
+    const r = await readCustomizations({ from } as any);
+    expect(from).toHaveBeenCalledWith('agent_overrides');
+    expect(from).toHaveBeenCalledWith('tool_connections');
+    expect(r.overrides).toEqual([{ agent_id: 'lucas', wing: 'video', name: 'Luc', look: { shirt: '#123456' } }]);
+    expect(r.tools).toEqual([{ tool_id: 'github', connected: true }]);
+  });
+  it('rejette si une des lectures échoue', async () => {
+    const from = vi.fn((t: string) => ({
+      select: vi.fn(async () => (t === 'tool_connections' ? { data: null, error: { message: 'boom' } } : { data: [], error: null })),
+    }));
+    await expect(readCustomizations({ from } as any)).rejects.toThrow();
   });
 });

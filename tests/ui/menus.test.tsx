@@ -1,6 +1,7 @@
 import "./setup";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { Feed } from "@/ui/Feed";
 import { JournalMenu, PolesMenu, TeamMenu } from "@/ui/Menus";
 import { QgLogo } from "@/ui/QgLogo";
 import { deskStates, mkStore } from "./helpers";
@@ -23,6 +24,24 @@ describe("JournalMenu", () => {
   it("says when nothing happened yet", () => {
     render(<JournalMenu events={[]} />);
     expect(screen.getByText("Aucune activité de travail pour l’instant.")).toBeInTheDocument();
+  });
+});
+
+describe("Feed", () => {
+  it("renders identical events of the same millisecond without duplicate React keys", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const store = mkStore();
+      const at = new Date(2026, 10, 12, 9, 5);
+      for (let i = 0; i < 3; i++) store.pushEvent({ at, kind: "work", text: "Même message" });
+      render(<Feed events={store.feed()} />);
+      expect(within(screen.getByRole("log")).getAllByText("Même message")).toHaveLength(3);
+      render(<JournalMenu events={store.journal()} />);
+      const keyWarnings = err.mock.calls.filter((c) => String(c[0]).includes("same key"));
+      expect(keyWarnings).toEqual([]);
+    } finally {
+      err.mockRestore();
+    }
   });
 });
 
