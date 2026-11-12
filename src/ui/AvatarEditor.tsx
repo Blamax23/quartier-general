@@ -78,7 +78,7 @@ export function AvatarEditor({ look: initial, onSave, onClose }: AvatarEditorPro
         ×
       </button>
       <div className="hd">
-        <AvatarCanvas look={look} scale={4} className="preview" />
+        <AvatarCanvas look={look} scale={3} className="preview" />
         <div>
           <h2 className="nm">Mon avatar</h2>
           <p className="hint">Le changement apparaît aussitôt dans l’open space, pour les deux comptes.</p>

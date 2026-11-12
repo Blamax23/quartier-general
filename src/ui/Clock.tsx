@@ -24,7 +24,7 @@ export function Clock({ agents }: { agents: () => readonly AgentState[] }) {
     <div className="hq-card hq-clock" role="status" aria-label="Horloge">
       <b>{now ? hhmm(now) : "--:--"}</b>
       <small>
-        {list.length} agents · {atDesk} au poste{away > 0 && ` · ${away} en rallye`}
+        {list.length} agents · {atDesk} au poste · {away} en rallye
       </small>
     </div>
   );

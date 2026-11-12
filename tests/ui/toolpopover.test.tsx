@@ -2,6 +2,7 @@ import "./setup";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/app/actionResult";
+import type { ToolRow } from "@/office/customization";
 import { createCommands } from "@/ui/commands";
 import { ToolPopover } from "@/ui/ToolPopover";
 import { mkStore } from "./helpers";
@@ -12,8 +13,8 @@ function deferred() {
   return { promise, resolve };
 }
 
-function setup(toolId: "github" | "whatsapp" | "godot" = "github") {
-  const store = mkStore();
+function setup(toolId: "github" | "whatsapp" | "godot" = "github", tools: ToolRow[] = []) {
+  const store = mkStore(undefined, tools);
   const d = deferred();
   const actions = {
     renameAgent: vi.fn(),
@@ -59,6 +60,17 @@ describe("ToolPopover", () => {
     await act(async () => d.resolve({ ok: true }));
     expect(screen.getByRole("button", { name: "✓ Connecté · Déconnecter" })).toBeInTheDocument();
     expect(store.connected.has("github")).toBe(true);
+  });
+
+  it("✓ Connecté · Déconnecter → Déconnexion… → Connecter X when the disconnect succeeds", async () => {
+    const { d, actions, store } = setup("github", [{ tool_id: "github", connected: true }]);
+    fireEvent.click(screen.getByRole("button", { name: "✓ Connecté · Déconnecter" }));
+    expect(screen.getByRole("button", { name: "Déconnexion…" })).toBeDisabled();
+    expect(screen.getByText("Connecté")).toBeInTheDocument();
+    expect(actions.setToolConnected).toHaveBeenCalledWith("github", false);
+    await act(async () => d.resolve({ ok: true }));
+    expect(screen.getByRole("button", { name: "Connecter GitHub" })).toBeInTheDocument();
+    expect(store.connected.has("github")).toBe(false);
   });
 
   it("reverts and shows the error when the connection is refused", async () => {

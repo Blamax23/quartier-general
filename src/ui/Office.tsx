@@ -72,6 +72,9 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
   const rendererRef = useRef<Renderer | null>(null);
   const hoverRef = useRef<AgentId | null>(null);
   const greeted = useRef(false);
+  /** Logos des badges : chargés une seule fois par montage (le mode strict remonte l'effet du moteur). */
+  const logosRef = useRef<((id: ToolId) => CanvasImageSource | null) | null>(null);
+  const popTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /** Fiche ouverte ; `n` change à chaque ouverture pour remonter la fiche à neuf. */
   const [selected, setSelected] = useState<{ id: AgentId; rename: boolean; n: number } | null>(null);
@@ -83,7 +86,7 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
   const [layout, setLayout] = useState<SignsProps["layout"]>({ scale: 1, offX: 32, offY: 54 });
   const [mode, setMode] = useState<ModeChoice>("auto");
   const [fullscreen, setFullscreen] = useState(false);
-  const [hovering, setHovering] = useState(false);
+  const [hoverId, setHoverId] = useState<AgentId | null>(null);
 
   /* ---- fenêtre d'outil : sous sa tuile, dans les limites du bureau ---- */
   const placePopover = useCallback((id: ToolId | null) => {
@@ -128,9 +131,10 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
       },
       time: () => sim.time(),
     });
+    logosRef.current ??= deps.logoImages();
     const renderer = deps.createRenderer(canvas, world, sim, (id) => store.getLook(id), (id) => store.getName(id), {
       usersOf,
-      logoImage: deps.logoImages(),
+      logoImage: logosRef.current,
     });
     rendererRef.current = renderer;
     const off = sim.onEvent((e) => store.pushEvent(e));
@@ -187,6 +191,13 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
     toolRef.current = tool;
   }, [tool]);
 
+  useEffect(
+    () => () => {
+      if (popTimer.current) clearTimeout(popTimer.current);
+    },
+    [],
+  );
+
   useEffect(() => {
     rendererRef.current?.setSelected(selected?.id ?? null);
   }, [selected]);
@@ -206,8 +217,12 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
       const tile = wrapRef.current?.querySelector<HTMLElement>(`.hq-tools [data-tool="${id}"]`);
       tile?.scrollIntoView?.({ block: "nearest", inline: "center", behavior: "smooth" });
       placePopover(id);
-      // après le défilement doux de la barre
-      setTimeout(() => placePopover(id), 300);
+      // après le défilement doux de la barre (une seule mise à jour en attente)
+      if (popTimer.current) clearTimeout(popTimer.current);
+      popTimer.current = setTimeout(() => {
+        popTimer.current = null;
+        placePopover(id);
+      }, 300);
     },
     [placePopover],
   );
@@ -231,12 +246,12 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
     if (id === hoverRef.current) return;
     hoverRef.current = id;
     rendererRef.current?.setHover(id);
-    setHovering(id !== null);
+    setHoverId(id);
   };
   const onCanvasLeave = () => {
     hoverRef.current = null;
     rendererRef.current?.setHover(null);
-    setHovering(false);
+    setHoverId(null);
   };
   const onCanvasClick = (e: React.MouseEvent) => {
     const id = rendererRef.current?.hitTest(e.clientX, e.clientY) ?? null;
@@ -261,18 +276,19 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
   }, []);
 
   const me = store.me;
+  const dimFor = useMemo(() => [hoverId, selected?.id ?? null].filter((x): x is AgentId => x !== null), [hoverId, selected]);
 
   return (
     <div className={`qg-office${fullscreen ? " is-fs" : ""}`} ref={wrapRef}>
       <canvas
         ref={canvasRef}
-        className={hovering ? "hover" : undefined}
+        className={hoverId ? "hover" : undefined}
         aria-label="Open space du Quartier Général"
         onMouseMove={onCanvasMove}
         onMouseLeave={onCanvasLeave}
         onClick={onCanvasClick}
       />
-      <Signs layout={layout} pulse={pulse} />
+      <Signs layout={layout} pulse={pulse} agents={agents} dimFor={dimFor} />
       <Feed events={store.feed()} />
 
       {selected && editingLook && selected.id === me.agentId ? (

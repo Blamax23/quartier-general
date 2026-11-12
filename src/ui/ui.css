@@ -34,8 +34,9 @@ body {
 }
 .qg-office canvas {
   display: block;
-  image-rendering: pixelated;
+  /* crisp-edges en repli, pixelated l'emporte là où il est reconnu */
   image-rendering: crisp-edges;
+  image-rendering: pixelated;
 }
 .qg-office canvas.hover {
   cursor: pointer;
@@ -437,6 +438,11 @@ button.hq-tile:hover,
   cursor: pointer;
   box-shadow: 0 3px 0 var(--ink);
 }
+a.cbtn {
+  box-sizing: border-box;
+  text-align: center;
+  text-decoration: none;
+}
 .cbtn.busy,
 .cbtn:disabled {
   background: #f0a93c;
@@ -538,6 +544,12 @@ button.hq-tile:hover,
 .hq-sign.b-rainbow::after,
 .hq-sign.b-stripes::after {
   background: var(--ink);
+}
+.hq-sign {
+  transition: opacity 0.15s steps(2);
+}
+.hq-sign.dim {
+  opacity: 0.25;
 }
 .hq-sign.pulse {
   animation: hqPulse 0.5s steps(2) 6;

@@ -63,7 +63,7 @@ function RenameForm({ current, onSubmit, onCancel }: { current: string; onSubmit
         ref={input}
         aria-label="Nouveau prénom"
         value={value}
-        maxLength={32}
+        maxLength={16}
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Escape") onCancel();

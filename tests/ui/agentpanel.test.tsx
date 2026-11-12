@@ -87,6 +87,7 @@ describe("AgentPanel", () => {
     const { acts, store } = setup("victor");
     fireEvent.click(screen.getByRole("button", { name: "Renommer" }));
     const input = screen.getByRole("textbox", { name: "Nouveau prénom" });
+    expect(input).toHaveAttribute("maxLength", "16");
     fireEvent.change(input, { target: { value: "Vic" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Enregistrer" }));

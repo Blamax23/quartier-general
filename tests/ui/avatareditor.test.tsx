@@ -33,6 +33,9 @@ describe("AvatarEditor", () => {
 
   it("redraws the preview on every change", () => {
     const { dialog, preview } = setup();
+    const canvas = dialog.querySelector("canvas.preview") as HTMLCanvasElement;
+    expect(canvas.style.width).toBe("72px"); // 24 px × 3
+    expect(canvas.style.height).toBe("120px");
     const p0 = preview();
     fireEvent.click(within(within(dialog).getByRole("group", { name: "Coiffure" })).getByRole("button", { name: "Bouclée" }));
     const p1 = preview();

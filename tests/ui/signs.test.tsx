@@ -3,7 +3,8 @@ import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ROOMS } from "@/data/rooms";
 import { P } from "@/engine/iso";
-import { Signs, signAnchor } from "@/ui/Signs";
+import { Signs, roomAt, signAnchor } from "@/ui/Signs";
+import { deskStates } from "./helpers";
 
 const layout = { scale: 1.5, offX: 32, offY: 54 };
 
@@ -48,5 +49,27 @@ describe("Signs", () => {
     const { container } = render(<Signs layout={layout} pulse={{ room: "ia", n: 1 }} />);
     expect(container.querySelector('.hq-sign[data-room="ia"]')).toHaveClass("pulse");
     expect(container.querySelectorAll(".hq-sign.pulse")).toHaveLength(1);
+  });
+});
+
+describe("Signs dimming", () => {
+  it("dims the sign of the room where a hovered or selected agent stands", () => {
+    const states = deskStates();
+    const { container, rerender } = render(<Signs layout={layout} pulse={null} agents={() => states} dimFor={["victor"]} />);
+    expect(container.querySelector('.hq-sign[data-room="cto"]')).toHaveClass("dim");
+    expect(container.querySelectorAll(".hq-sign.dim")).toHaveLength(1);
+    rerender(<Signs layout={layout} pulse={null} agents={() => states} dimFor={["victor", "lucas"]} />);
+    expect(container.querySelector('.hq-sign[data-room="terrain"]')).toHaveClass("dim");
+    rerender(<Signs layout={layout} pulse={null} agents={() => states} dimFor={[]} />);
+    expect(container.querySelectorAll(".hq-sign.dim")).toHaveLength(0);
+  });
+
+  it("follows the agent: no sign dimmed while it walks the hallway", () => {
+    const states = deskStates();
+    Object.assign(states.find((s) => s.id === "victor")!, { x: 24, y: 14.5, state: "walk" });
+    const { container } = render(<Signs layout={layout} pulse={null} agents={() => states} dimFor={["victor"]} />);
+    expect(container.querySelectorAll(".hq-sign.dim")).toHaveLength(0);
+    expect(roomAt(24, 14.5)).toBeNull();
+    expect(roomAt(32.3, 3.0)).toBe("cto");
   });
 });

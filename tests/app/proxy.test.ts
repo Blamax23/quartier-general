@@ -20,19 +20,23 @@ describe("shouldRedirect", () => {
   const action = new Headers({ "Next-Action": "abc123" });
 
   it("sends a signed-out visitor to /login", () => {
-    expect(shouldRedirect("/", false, none)).toBe("/login");
+    expect(shouldRedirect("/", false, none, "GET")).toBe("/login");
   });
   it("lets public paths through without a session", () => {
-    expect(shouldRedirect("/login", false, none)).toBeNull();
-    expect(shouldRedirect("/logos/figma.svg", false, none)).toBeNull();
+    expect(shouldRedirect("/login", false, none, "GET")).toBeNull();
+    expect(shouldRedirect("/logos/figma.svg", false, none, "GET")).toBeNull();
   });
   it("lets server actions through so an expired session gets its own 401", () => {
-    expect(shouldRedirect("/", false, action)).toBeNull();
-    expect(shouldRedirect("/", false, new Headers({ "next-action": "x" }))).toBeNull();
+    expect(shouldRedirect("/", false, action, "POST")).toBeNull();
+    expect(shouldRedirect("/", false, new Headers({ "next-action": "x" }), "post")).toBeNull();
+  });
+  it("ignores the Next-Action header on anything but POST", () => {
+    expect(shouldRedirect("/", false, action, "GET")).toBe("/login");
+    expect(shouldRedirect("/", false, action, "HEAD")).toBe("/login");
   });
   it("sends a signed-in user away from /login and lets them use the office", () => {
-    expect(shouldRedirect("/login", true, none)).toBe("/");
-    expect(shouldRedirect("/", true, none)).toBeNull();
-    expect(shouldRedirect("/", true, action)).toBeNull();
+    expect(shouldRedirect("/login", true, none, "GET")).toBe("/");
+    expect(shouldRedirect("/", true, none, "GET")).toBeNull();
+    expect(shouldRedirect("/", true, action, "POST")).toBeNull();
   });
 });

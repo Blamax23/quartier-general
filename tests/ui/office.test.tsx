@@ -1,4 +1,5 @@
 import "./setup";
+import { StrictMode } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentId } from "@/data/agents";
@@ -33,7 +34,7 @@ function fakeRealtime() {
 let renderer: FakeRenderer;
 let src: ReturnType<typeof fakeSource>;
 
-function mount(extra: Partial<OfficeDeps> = {}, hit: AgentId | null = null) {
+function mount(extra: Partial<OfficeDeps> = {}, hit: AgentId | null = null, strict = false) {
   renderer = fakeRenderer(hit);
   src = fakeSource();
   const actions = {
@@ -52,7 +53,8 @@ function mount(extra: Partial<OfficeDeps> = {}, hit: AgentId | null = null) {
     actions,
     ...extra,
   };
-  const view = render(<Office init={{ me: MAXIME, overrides: [], tools: [] }} deps={deps} />);
+  const office = <Office init={{ me: MAXIME, overrides: [], tools: [] }} deps={deps} />;
+  const view = render(strict ? <StrictMode>{office}</StrictMode> : office);
   return { ...view, deps, actions };
 }
 
@@ -149,6 +151,41 @@ describe("Office", () => {
     fireEvent.click(canvas, { clientX: 500, clientY: 500 });
     expect(screen.queryByRole("complementary", { name: "Fiche agent" })).toBeNull();
     expect(renderer.setSelected).toHaveBeenLastCalledWith(null);
+  });
+
+  it("dims the sign above a hovered or selected agent so its name tag shows", () => {
+    mount({}, "lucas");
+    const canvas = document.querySelector("canvas")!;
+    const terrain = () => document.querySelector('.hq-sign[data-room="terrain"]')!;
+    expect(terrain()).not.toHaveClass("dim");
+    fireEvent.mouseMove(canvas, { clientX: 10, clientY: 10 });
+    expect(terrain()).toHaveClass("dim");
+    fireEvent.mouseLeave(canvas);
+    expect(terrain()).not.toHaveClass("dim");
+    fireEvent.click(canvas, { clientX: 10, clientY: 10 });
+    expect(terrain()).toHaveClass("dim");
+    fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
+    expect(terrain()).not.toHaveClass("dim");
+  });
+
+  it("loads the logos once even when StrictMode remounts the engine", () => {
+    const logoImages = vi.fn(() => () => null);
+    const { deps } = mount({ logoImages }, null, true);
+    expect(deps.createRenderer).toHaveBeenCalledTimes(2);
+    expect(logoImages).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no pending timer after unmount (popover placement included)", () => {
+    vi.useFakeTimers();
+    try {
+      const { unmount } = mount();
+      fireEvent.click(screen.getByRole("button", { name: "GitHub" }));
+      fireEvent.click(screen.getByRole("button", { name: "Figma" }));
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("ambiance buttons call setMode", () => {

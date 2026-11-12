@@ -18,7 +18,7 @@ export interface ToolPopoverProps {
   /** Logo au-dessus de la tête des utilisateurs (renderer.setToolHighlight). */
   setToolHighlight(id: ToolId | null): void;
   style?: React.CSSProperties;
-  /** Durée minimale de « Connexion… », pour que la démo se voie (ms). */
+  /** Durée minimale de « Connexion… » / « Déconnexion… », pour que la démo se voie (ms). */
   connectDelay?: number;
 }
 
@@ -27,10 +27,11 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** Fenêtre d'un logiciel : état, connexion factice, badge du connecteur, agents qui l'utilisent. */
 export function ToolPopover({ toolId, store, onToggle, onClose, onOpenAgent, setToolHighlight, style, connectDelay = 900 }: ToolPopoverProps) {
   useStoreVersion(store);
-  const [busy, setBusy] = useState(false);
+  /** Action en cours : l'état optimiste est déjà appliqué, on affiche l'attente. */
+  const [pending, setPending] = useState<"connect" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // le parent remonte la fenêtre (clé) pour chaque logiciel : busy et error repartent de zéro
+  // le parent remonte la fenêtre (clé) pour chaque logiciel : pending et error repartent de zéro
   useEffect(() => {
     setToolHighlight(toolId);
     return () => setToolHighlight(null);
@@ -41,20 +42,19 @@ export function ToolPopover({ toolId, store, onToggle, onClose, onOpenAgent, set
   const users = usersOf(toolId);
 
   async function toggle() {
+    const next = !on;
     setError(null);
-    if (on) {
-      setError(await onToggle(toolId, false));
-      return;
-    }
-    setBusy(true);
-    const [err] = await Promise.all([onToggle(toolId, true), connectDelay > 0 ? wait(connectDelay) : null]);
-    setBusy(false);
+    setPending(next ? "connect" : "disconnect");
+    const [err] = await Promise.all([onToggle(toolId, next), connectDelay > 0 ? wait(connectDelay) : null]);
+    setPending(null);
     setError(err);
   }
 
-  // pendant « Connexion… », l'état optimiste est déjà « connecté » : on affiche l'attente
-  const label = busy ? "Connexion…" : on ? "✓ Connecté · Déconnecter" : `Connecter ${tool.name}`;
-  const shownOn = on && !busy;
+  const label =
+    pending === "connect" ? "Connexion…" : pending === "disconnect" ? "Déconnexion…" : on ? "✓ Connecté · Déconnecter" : `Connecter ${tool.name}`;
+  // pendant l'attente, l'état affiché reste celui d'avant le clic
+  const shownOn = pending ? pending === "disconnect" : on;
+  const busy = pending !== null;
 
   return (
     <div className="hq-card hq-pop" role="dialog" aria-label={tool.name} style={style}>

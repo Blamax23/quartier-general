@@ -8,10 +8,11 @@ export function useStoreVersion(store: OfficeStore): number {
   return useSyncExternalStore(store.subscribe, store.version, store.version);
 }
 
-/** Rendu toutes les `ms` millisecondes, pour l'état en direct lu dans la simulation. */
+/** Rendu toutes les `ms` millisecondes (0 : jamais), pour l'état en direct lu dans la simulation. */
 export function useTick(ms: number): number {
   const [n, setN] = useState(0);
   useEffect(() => {
+    if (!(ms > 0)) return; // 0 : pas de rafraîchissement
     const id = setInterval(() => setN((k) => k + 1), ms);
     return () => clearInterval(id);
   }, [ms]);
