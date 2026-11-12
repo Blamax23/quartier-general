@@ -83,6 +83,7 @@ export function createOfficeStore(init: OfficeInit): OfficeStore {
       names[id] = name;
       notify();
       return () => {
+        if (names[id] !== name) return;
         names[id] = prev;
         notify();
       };
@@ -92,6 +93,7 @@ export function createOfficeStore(init: OfficeInit): OfficeStore {
       looks[id] = look;
       notify();
       return () => {
+        if (looks[id] !== look) return;
         looks[id] = prev;
         notify();
       };
@@ -104,7 +106,10 @@ export function createOfficeStore(init: OfficeInit): OfficeStore {
         notify();
       };
       set(value);
-      return () => set(prev);
+      return () => {
+        if (connected.has(toolId) !== value) return;
+        set(prev);
+      };
     },
     subscribe(cb) {
       subs.add(cb);

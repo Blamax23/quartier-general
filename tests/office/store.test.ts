@@ -92,6 +92,62 @@ describe('createOfficeStore', () => {
   });
 });
 
+describe('createOfficeStore : annulation et robustesse', () => {
+  const mk = () => createOfficeStore({ me, overrides: [], tools: [] });
+
+  it('undo du prénom ne écrase pas un changement temps réel plus récent', () => {
+    const s = mk();
+    const undo = s.setNameLocal('lucas', 'Luc');
+    s.apply({ table: 'agent_overrides', row: { agent_id: 'lucas', wing: 'video', name: 'Lucas B', look: null } });
+    const cb = vi.fn();
+    s.subscribe(cb);
+    undo();
+    expect(s.getName('lucas')).toBe('Lucas B');
+    expect(cb).not.toHaveBeenCalled();
+  });
+  it('undo de l’outil ne écrase pas un changement temps réel plus récent', () => {
+    const s = mk();
+    const undo = s.setConnectedLocal('stripe', true);
+    s.apply({ table: 'tool_connections', row: { tool_id: 'stripe', connected: false } });
+    s.apply({ table: 'tool_connections', row: { tool_id: 'stripe', connected: true } });
+    s.apply({ table: 'tool_connections', row: { tool_id: 'stripe', connected: false } });
+    undo();
+    expect(s.connected.has('stripe')).toBe(false);
+    const undo2 = s.setConnectedLocal('github', true);
+    s.apply({ table: 'tool_connections', row: { tool_id: 'github', connected: false } });
+    undo2();
+    expect(s.connected.has('github')).toBe(false);
+  });
+  it('undo du look ne écrase pas un changement temps réel plus récent', () => {
+    const s = mk();
+    const undo = s.setLookLocal('lucas', { ...def('lucas').look, shirt: '#010203' });
+    s.apply({ table: 'agent_overrides', row: { agent_id: 'lucas', wing: 'video', name: null, look: { shirt: '#0a0b0c' } } });
+    undo();
+    expect(s.getLook('lucas').shirt).toBe('#0a0b0c');
+  });
+  it('apply ignore agent et outil inconnus sans notifier', () => {
+    const s = mk();
+    const cb = vi.fn();
+    s.subscribe(cb);
+    expect(() => {
+      s.apply({ table: 'agent_overrides', row: { agent_id: 'zzz', wing: 'dev', name: 'X', look: null } });
+      s.apply({ table: 'tool_connections', row: { tool_id: 'nope', connected: true } });
+    }).not.toThrow();
+    expect(cb).not.toHaveBeenCalled();
+    expect(s.connected.size).toBe(0);
+  });
+  it('apply avec look mal formé ou name vide garde les défauts', () => {
+    const s = mk();
+    s.apply({ table: 'agent_overrides', row: { agent_id: 'lucas', wing: 'video', name: 'Luc', look: null } });
+    const cb = vi.fn();
+    s.subscribe(cb);
+    s.apply({ table: 'agent_overrides', row: { agent_id: 'lucas', wing: 'video', name: '', look: { shirt: 'rouge' } } });
+    expect(s.getName('lucas')).toBe(def('lucas').defaultName);
+    expect(s.getLook('lucas')).toEqual(def('lucas').look);
+    expect(cb).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('subscribeRealtime', () => {
   it('s’abonne aux deux tables, mappe les changements et nettoie', () => {
     const handlers: { filter: any; cb: (p: any) => void }[] = [];
