@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { AGENTS, type AgentDef } from '@/data/agents';
+import { AGENTS, deskRect, type AgentDef } from '@/data/agents';
 import { FLOWS } from '@/data/flows';
 import { ROOMS, type RoomId } from '@/data/rooms';
 import { SPOTS } from '@/data/spots';
@@ -120,6 +120,11 @@ describe('route', () => {
       expect(y).toBeGreaterThan(ry);
       expect(y).toBeLessThan(ry + rh);
       expect(Math.hypot(x - a.seat.x, y - a.seat.y)).toBeCloseTo(1.05, 5);
+      const onDesk = AGENTS.some((o) => {
+        const [dx, dy, dw, dd] = deskRect(o.seat);
+        return x > dx && x < dx + dw && y > dy && y < dy + dd;
+      });
+      expect({ id: a.id, onDesk }).toEqual({ id: a.id, onDesk: false });
     }
   });
 });
