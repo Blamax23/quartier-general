@@ -83,7 +83,7 @@ export const PROPS: Prop[] = [
   board('design', 39.0, 15.15, 2.6, 14, 'swatch'),
   plant('design', 37.2, 19.1, 'tall'),
   // Tests
-  board('tests', 45.0, 15.15, 1.8, 14, 'bugs'),
+  board('tests', 44.8, 15.15, 2.2, 14, 'bugs'),
   plant('tests', 43.2, 15.2, 'small'),
   // Veille
   board('veille', 31.3, 21.65, 2.2, 12, 'news'),

@@ -119,6 +119,14 @@ const STICKY = ["#f2c94c", "#ff9fb6", "#9be38f", "#7fd0ff"];
 const MOOD = ["#b06cf0", "#ef6f9a", "#f2c94c", "#62b37c", "#4a8fe8", "#e8734a"];
 const SWATCH = ["#e05a4f", "#e8734a", "#f2c94c", "#62b37c", "#3fbfdc", "#4a8fe8", "#8b6cf0", "#e85a9a"];
 
+/** Titres en français des tableaux qui en portent un (centrés sur le panneau). */
+export const BOARD_TITLES: Partial<Record<BoardKind, string>> = { bugs: "BOGUES", news: "INFOS" };
+
+/** Colonne de départ pour centrer un titre 3×5 sur une face de longueur L. */
+export function titleCol(L: number, str: string): number {
+  return Math.max(1, Math.floor((L - ([...str].length * 4 - 1)) / 2));
+}
+
 /** Tableau sur pieds, face visible vers l'avant (le long de x) ou la droite (le long de y). */
 export function board(x: number, y: number, w: number, h: number, kind: BoardKind, along: "x" | "y" = "x"): Sprite[] {
   const W2 = along === "x" ? w : 0.12;
@@ -162,7 +170,7 @@ function boardArt(g: G, F: Face, L: number, h: number, kind: BoardKind, r: Rng):
       break;
     }
     case "bugs":
-      ftx(g, F, 3, h - 7, "BUGS", "#c0392b");
+      ftx(g, F, titleCol(L, BOARD_TITLES.bugs!), h - 7, BOARD_TITLES.bugs!, "#c0392b");
       for (let k = 0; k < 6; k++)
         fr(g, F, 3 + (k % 3) * 5, h - 14 - Math.floor(k / 3) * 5, 4, 4, k === 4 ? "#9be38f" : "#ff6b6b");
       break;
@@ -209,7 +217,7 @@ function boardArt(g: G, F: Face, L: number, h: number, kind: BoardKind, r: Rng):
     }
     case "news":
       fr(g, F, 2, h - 5, L - 4, 2, "#c0392b");
-      ftx(g, F, 3, h - 11, "NEWS", "#1d1d1f");
+      ftx(g, F, titleCol(L, BOARD_TITLES.news!), h - 11, BOARD_TITLES.news!, "#1d1d1f");
       for (let k = 0; k < 2; k++) fr(g, F, 3, 4 + k * 3, L - 6, 1, "#7d8696");
       break;
   }

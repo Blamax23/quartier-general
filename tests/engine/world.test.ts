@@ -3,7 +3,10 @@ import { createCanvas } from "canvas";
 import { describe, expect, it } from "vitest";
 import { AGENTS, deskRect } from "@/data/agents";
 import { ROOMS, type Room, type RoomId } from "@/data/rooms";
+import { PROPS } from "@/data/props";
 import { makeCar } from "@/engine/car";
+import { textWidth } from "@/engine/font";
+import { BOARD_TITLES, titleCol } from "@/engine/furniture";
 import { buildBackground } from "@/engine/ground";
 import {
   hull,
@@ -253,6 +256,17 @@ describe("buildWorld", () => {
     env.flags.cafe = false;
   });
 
+  it("frames relisent env.flags même si l'objet est remplacé", () => {
+    const ids = ["cafe:machine", "cuisine:frigo", "cuisine:micro", "wc:light", "print"];
+    const spr = ids.map((id) => world.sprites.find((s) => s.id === id)!);
+    for (const s of spr) expect(s.frame()).toBe(0);
+    const before = env.flags;
+    env.flags = { cafe: true, micro: true, print: true, frigo: true, wc: true, away: false };
+    for (const s of spr) expect(s.frame()).toBe(1);
+    env.flags = before;
+    for (const s of spr) expect(s.frame()).toBe(0);
+  });
+
   it("parois : une tranche par segment", () => {
     const n = ROOMS.reduce((t, r) => t + wallSegments(r).length, 0);
     expect(world.sprites.filter((s) => s.id === "wall")).toHaveLength(n);
@@ -294,6 +308,26 @@ describe("buildWorld", () => {
     expect(same(world.sprites[i].canvases[1], w2.sprites[i].canvases[1])).toBe(
       true,
     );
+  });
+});
+
+describe("textes en français", () => {
+  it("les titres de tableaux tiennent dans leur panneau", () => {
+    const boards = PROPS.filter((p) => p.kind === "board");
+    let checked = 0;
+    for (const b of boards) {
+      if (b.kind !== "board") continue;
+      const title = BOARD_TITLES[b.board];
+      if (!title) continue;
+      const L = Math.round(b.w * 12);
+      const col = titleCol(L, title);
+      // intérieur du panneau : colonnes 1 … L − 2
+      expect(col).toBeGreaterThanOrEqual(1);
+      expect(col + textWidth(title) - 2).toBeLessThanOrEqual(L - 2);
+      checked++;
+    }
+    expect(checked).toBe(2);
+    expect(Object.values(BOARD_TITLES)).toEqual(["BOGUES", "INFOS"]);
   });
 });
 

@@ -150,13 +150,13 @@ function wallArt(g: G): void {
     ftx(g, F, 25, 23, "27", "#1d1d1f");
     for (let i = 4; i < F.len - 4; i += 2) fr(g, F, i, 17, 1, 1, i % 4 ? "#1d1d1f" : "#ffffff");
   }
-  // « SHIP IT! » côté dev
+  // « ON LIVRE ! » côté dev
   {
     const F = FL(33.4, 0, 3, 0);
     fr(g, F, 0, 16, F.len, 24, "#0f1b2d");
     fr(g, F, 1, 17, F.len - 2, 22, "#16263f");
-    ftx(g, F, 4, 31, "SHIP", "#7fd0ff");
-    ftx(g, F, 7, 24, "IT!", "#f2c94c");
+    ftx(g, F, 14, 31, "ON", "#7fd0ff");
+    ftx(g, F, 5, 24, "LIVRE !", "#f2c94c");
   }
   // cadre « QG »
   {

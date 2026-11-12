@@ -5,7 +5,7 @@ import { FL, FR, bx, fr, poly } from "./pixel";
 
 /** Mobilier sur mesure des espaces communs : café, cuisine, détente, toilettes, imprimante, box d'appel. */
 export function decorCommon({ I, env }: DecorKit): void {
-  const flags = env.flags;
+  // Les sélecteurs d'image relisent env.flags à chaque appel (l'objet peut être remplacé).
 
   /* Café : comptoir et machine (vapeur quand occupée), ardoise, fontaine, mange-debout, tabourets */
   I(19.8, 1.15, 5.6, 0.9, 22, (g, f) => {
@@ -20,7 +20,7 @@ export function decorCommon({ I, env }: DecorKit): void {
     ["#ffffff", "#e8734a", "#4a8fe8", "#ffffff"].forEach((c, k) => bx(g, 22.2 + k * 0.25, 1.4, 0.12, 0.12, 3, 9, c));
     bx(g, 23.6, 1.3, 0.9, 0.5, 2, 9, "#c8955f");
     for (let k = 0; k < 3; k++) bx(g, 23.7 + k * 0.25, 1.4, 0.18, 0.18, 2, 11, "#d9b26a");
-  }, { frames: 2, frame: () => (flags.cafe ? 1 : 0), id: "cafe:machine" });
+  }, { frames: 2, frame: () => (env.flags.cafe ? 1 : 0), id: "cafe:machine" });
   I(25.0, 1.1, 2.4, 0.1, 52, (g) => {
     const F = FL(25.0, 1.15, 2.4, 0);
     fr(g, F, 0, 30, F.len, 16, "#2a2a2a");
@@ -55,7 +55,7 @@ export function decorCommon({ I, env }: DecorKit): void {
     fr(g, F, 6, 21, 2, 2, "#4a8fe8");
     fr(g, F, 4, 12, 3, 3, "#f2c94c");
     if (f) fr(g, F, 1, 1, F.len - 2, 17, "#fff7c2");
-  }, { frames: 2, frame: () => (flags.frigo ? 1 : 0), id: "cuisine:frigo" });
+  }, { frames: 2, frame: () => (env.flags.frigo ? 1 : 0), id: "cuisine:frigo" });
   I(21.0, 8.2, 5.0, 0.9, 20, (g, f) => {
     bx(g, 21.0, 8.2, 5.0, 0.9, 9, 0, "#e9e4da", { t: "#9aa3ad" });
     const F = FL(21.0, 9.1, 5.0, 0);
@@ -71,7 +71,7 @@ export function decorCommon({ I, env }: DecorKit): void {
     tq(g, 24.3, 8.45, 25.2, 8.75, 8.8, "#9ec4de");
     bx(g, 24.7, 8.3, 0.08, 0.08, 5, 9, "#c0c0c0");
     bx(g, 25.5, 8.35, 0.3, 0.3, 4, 9, "#ffffff");
-  }, { frames: 2, frame: () => (flags.micro ? 1 : 0), id: "cuisine:micro" });
+  }, { frames: 2, frame: () => (env.flags.micro ? 1 : 0), id: "cuisine:micro" });
   I(22.4, 10.6, 3.8, 1.5, 14, (g) => {
     const [X, Y] = pt(24.3, 11.35, 10);
     px(g, "#8a5a3b", X - 5, Y - 2, 11, 3);
@@ -136,7 +136,7 @@ export function decorCommon({ I, env }: DecorKit): void {
     const F = FL(21.15, 21.47, 0.85, 0);
     fr(g, F, 1, 16, 4, 3, f ? "#ff4d4d" : "#3ecf6a");
     fr(g, F, 0, 15, 6, 1, "#2f3b48");
-  }, { frames: 2, frame: () => (flags.wc ? 1 : 0), bias: 0.05, id: "wc:light" });
+  }, { frames: 2, frame: () => (env.flags.wc ? 1 : 0), bias: 0.05, id: "wc:light" });
 
   /* Imprimante (feuille qui sort quand on imprime) et ramettes */
   I(23.7, 23.4, 1.6, 1.1, 22, (g, f) => {
@@ -147,7 +147,7 @@ export function decorCommon({ I, env }: DecorKit): void {
     fr(g, F, F.len - 5, 8, 2, 1, f ? "#5bd36b" : "#3ecf6a");
     tq(g, 24.0, 24.5, 25.0, 24.85, 6, "#ffffff", "#b8b8b8");
     if (f) tq(g, 24.1, 24.5, 24.9, 25.0, 7, "#ffffff", "#9a9a9a");
-  }, { frames: 2, frame: () => (flags.print ? 1 : 0), id: "print" });
+  }, { frames: 2, frame: () => (env.flags.print ? 1 : 0), id: "print" });
   I(25.2, 21.7, 0.5, 0.5, 14, (g) => {
     bx(g, 25.2, 21.7, 0.5, 0.45, 8, 0, "#7d8590");
     for (let k = 0; k < 3; k++) tq(g, 25.25, 21.75, 25.65, 22.1, 8 + k, "#ffffff", "#c8c8c8");
