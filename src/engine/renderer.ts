@@ -60,6 +60,15 @@ const AUTO_EVERY = 30;
 const PULSE_FOR = 5;
 const SCREEN_GLOW = "#7fd0ff";
 const INK = "#2b2233";
+const ERROR_EVERY_MS = 5000;
+
+/** Faux pour une image pas encore chargée ou cassée (drawImage lèverait une erreur). */
+export function imageReady(img: CanvasImageSource): boolean {
+  const im = img as Partial<HTMLImageElement>;
+  if (typeof im.complete === "boolean" && !im.complete) return false;
+  if (typeof im.naturalWidth === "number" && im.naturalWidth === 0) return false;
+  return true;
+}
 
 /** Agent visible dont la boîte (±8 px, −38..+2 px autour des pieds) contient le point de scène ; le plus proche en y. */
 export function hitAgent(agents: readonly AgentState[], x: number, y: number): AgentId | null {
@@ -338,7 +347,8 @@ export function createRenderer(
       const info = TOOLS.find((t) => t.id === tool);
       const bgc = info?.tileBg ?? "#9aa3ad";
       const fg = info?.monoFg ?? "#ffffff";
-      const img = logoImage(tool);
+      const logo = logoImage(tool);
+      const img = logo && imageReady(logo) ? logo : null;
       for (const id of usersOf(tool)) {
         const a = byId.get(id);
         if (!a || a.hidden) continue;
@@ -370,19 +380,36 @@ export function createRenderer(
     g.setTransform(1, 0, 0, 1, 0, 0);
   }
 
+  let lastError = -Infinity;
+  /** Signale une erreur sans inonder la console (au plus une fois toutes les 5 s). */
+  const report = (where: string, e: unknown, ms: number) => {
+    if (ms - lastError < ERROR_EVERY_MS) return;
+    lastError = ms;
+    console.error(`[QG] rendu : erreur dans ${where}`, e);
+  };
+
   function frame(ms: number): void {
     if (destroyed) return;
+    // la prochaine image est demandée d'abord : une erreur ne fige jamais l'affichage
+    rafId = raf(frame);
     const dt = last === null ? 0 : Math.max(0, (ms - last) / 1000);
     last = ms;
-    source.step(dt);
+    try {
+      source.step(dt);
+    } catch (e) {
+      report("source.step", e, ms);
+    }
     // horloge des animations : bornée pour éviter un saut au retour d'un onglet caché
     T += Math.min(dt, 0.1);
-    if (choice === "auto" && T - lastAuto >= AUTO_EVERY) {
-      mode = modeForHour(now().getHours());
-      lastAuto = T;
+    try {
+      if (choice === "auto" && T - lastAuto >= AUTO_EVERY) {
+        mode = modeForHour(now().getHours());
+        lastAuto = T;
+      }
+      draw();
+    } catch (e) {
+      report("draw", e, ms);
     }
-    draw();
-    rafId = raf(frame);
   }
   rafId = raf(frame);
 

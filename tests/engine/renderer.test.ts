@@ -3,7 +3,7 @@ import { createCanvas } from "canvas";
 import { describe, expect, it, vi } from "vitest";
 import { AGENTS, type AgentId } from "@/data/agents";
 import { P } from "@/engine/iso";
-import { createRenderer, hitAgent, robotX, splitBubble } from "@/engine/renderer";
+import { createRenderer, hitAgent, imageReady, robotX, splitBubble, type RendererOptions } from "@/engine/renderer";
 import { makeCanvas, setCanvasFactory } from "@/engine/sprites";
 import type { Mode, World } from "@/engine/world";
 import type { AgentState, OfficeSource, OfficeWorld } from "@/sim/source";
@@ -75,7 +75,7 @@ function fakeSource(agents: AgentState[]) {
   } satisfies OfficeSource;
 }
 
-function setup() {
+function setup(opts: RendererOptions = {}) {
   const c = createCanvas(10, 10) as unknown as HTMLCanvasElement & { style: Record<string, string> };
   Object.assign(c, { style: {} });
   let rect = { left: 0, top: 0, width: 1024, height: 620 };
@@ -97,9 +97,10 @@ function setup() {
     raf,
     cancelRaf,
     now: () => new Date(2026, 10, 12, 23, 0),
+    ...opts,
   });
   const tick = (ms: number) => cbs.shift()!(ms);
-  return { c, r, raf, cancelRaf, world, source, tick, setRect: (v: typeof rect) => (rect = v) };
+  return { c, r, cbs, raf, cancelRaf, world, source, tick, setRect: (v: typeof rect) => (rect = v) };
 }
 
 describe("createRenderer", () => {
@@ -155,5 +156,79 @@ describe("createRenderer", () => {
     r.destroy();
     expect(cancelRaf).toHaveBeenCalled();
     expect(raf.mock.calls.length).toBe(n);
+  });
+});
+
+describe("render loop resilience", () => {
+  it("keeps the loop alive when step throws, and draws on the next tick", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { tick, cbs, source, world } = setup();
+      source.step.mockImplementationOnce(() => {
+        throw new Error("boom");
+      });
+      tick(0);
+      expect(err).toHaveBeenCalledTimes(1);
+      expect(cbs.length).toBe(1);
+      const drawn = world.staticLayer.mock.calls.length;
+      tick(16);
+      expect(source.step).toHaveBeenCalledTimes(2);
+      expect(world.staticLayer.mock.calls.length).toBe(drawn + 1);
+      expect(cbs.length).toBe(1);
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it("keeps the loop alive when draw throws", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { tick, cbs, world } = setup();
+      world.staticLayer.mockImplementationOnce(() => {
+        throw new Error("draw");
+      });
+      tick(0);
+      expect(err).toHaveBeenCalledTimes(1);
+      expect(cbs.length).toBe(1);
+      tick(16);
+      expect(err).toHaveBeenCalledTimes(1);
+      expect(cbs.length).toBe(1);
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it("reports repeated errors at most once every 5 s", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { tick, source } = setup();
+      source.step.mockImplementation(() => {
+        throw new Error("again");
+      });
+      for (const ms of [0, 16, 32, 4000]) tick(ms);
+      expect(err).toHaveBeenCalledTimes(1);
+      tick(5001);
+      expect(err).toHaveBeenCalledTimes(2);
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it("falls back to the dot for a logo that is not loaded", () => {
+    expect(imageReady({ complete: false, naturalWidth: 0 } as unknown as CanvasImageSource)).toBe(false);
+    expect(imageReady({ complete: true, naturalWidth: 0 } as unknown as CanvasImageSource)).toBe(false);
+    expect(imageReady({ complete: true, naturalWidth: 32 } as unknown as CanvasImageSource)).toBe(true);
+    expect(imageReady(createCanvas(9, 9) as unknown as CanvasImageSource)).toBe(true);
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const broken = { complete: false, naturalWidth: 0 } as unknown as CanvasImageSource;
+      const { r, tick } = setup({ logoImage: () => broken });
+      r.setToolHighlight("google-drive");
+      tick(0);
+      tick(16);
+      expect(err).not.toHaveBeenCalled();
+    } finally {
+      err.mockRestore();
+    }
   });
 });
