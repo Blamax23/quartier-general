@@ -10,7 +10,31 @@ export const OCCUPIED_MSG = "Un compte local non-test occupe maxime/adrien : sup
 export type LocalEnv = { API_URL: string; ANON_KEY: string; SERVICE_ROLE_KEY: string };
 export type TestUser = { id: string; email: string; password: string; firstName: string; wing: "dev" | "video"; agentId: "maxime" | "adrien" };
 
+const LOCAL_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost"]);
+
+/** Les tests créent et suppriment des utilisateurs : ils ne tournent que contre le Supabase local. */
+export function assertLocalSupabase(url: string): void {
+  let host = "";
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    host = "";
+  }
+  if (!LOCAL_HOSTS.has(host)) {
+    throw new Error(
+      `Tests refusés : l'URL Supabase « ${url || "(vide)"} » n'est pas le Supabase LOCAL (hôte 127.0.0.1 ou localhost attendu). ` +
+        "Lance `npx supabase start` et ne pointe jamais les tests vers un projet distant.",
+    );
+  }
+}
+
 export function localEnv(): LocalEnv {
+  const env = readEnv();
+  assertLocalSupabase(env.API_URL);
+  return env;
+}
+
+function readEnv(): LocalEnv {
   if (process.env.SUPABASE_TEST_URL) {
     return {
       API_URL: process.env.SUPABASE_TEST_URL,
@@ -30,6 +54,7 @@ export function localEnv(): LocalEnv {
 export const clientOptions = { auth: { persistSession: false, autoRefreshToken: false } };
 
 export function adminClient(env: LocalEnv): SupabaseClient {
+  assertLocalSupabase(env.API_URL);
   return createClient(env.API_URL, env.SERVICE_ROLE_KEY, clientOptions);
 }
 

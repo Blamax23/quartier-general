@@ -22,9 +22,27 @@ const users = {
 type Who = keyof typeof users;
 const clients = {} as Record<Who, SupabaseClient>;
 
-async function resetOverrides() {
-  const { error } = await admin.from("agent_overrides").update({ name: null, look: null }).neq("agent_id", "");
+/** Lignes que ce fichier modifie (romain : prénom, maxime : look) : seules elles sont remises en état. */
+const CHANGED = ["romain", "maxime"] as const;
+/** Lignes dont on vérifie qu'elles n'ont PAS changé (comparées à leur état d'avant les tests). */
+const WATCHED = ["victor", "adrien", "marc"] as const;
+type Snap = { agent_id: string; name: string | null; look: unknown };
+const before = new Map<string, Snap>();
+
+async function snapshot() {
+  const { data, error } = await admin.from("agent_overrides").select("agent_id, name, look").in("agent_id", [...CHANGED, ...WATCHED]);
   expect(error).toBeNull();
+  for (const r of data as Snap[]) before.set(r.agent_id, r);
+}
+
+/** Remet romain et maxime dans l'état exact d'avant les tests (aucune autre ligne n'est touchée). */
+async function restoreChanged() {
+  for (const id of CHANGED) {
+    const r = before.get(id);
+    if (!r) continue;
+    const { error } = await admin.from("agent_overrides").update({ name: r.name, look: r.look }).eq("agent_id", id);
+    expect(error).toBeNull();
+  }
 }
 
 beforeAll(async () => {
@@ -38,11 +56,18 @@ beforeAll(async () => {
     expect(s.error).toBeNull();
     clients[who] = c;
   }
-  await resetOverrides();
+  await snapshot();
+  // état connu pour les deux lignes modifiées : prénom par défaut (pas de « Romy » ailleurs), look d'origine
+  for (const id of CHANGED) {
+    const { error } = await admin.from("agent_overrides").update({ name: null, look: null }).eq("agent_id", id);
+    expect(error).toBeNull();
+  }
+  const romy = await admin.from("agent_overrides").select("agent_id").ilike("name", "romy");
+  expect(romy.data ?? [], "un autre agent s'appelle déjà « Romy » dans la base locale").toHaveLength(0);
 });
 
 afterAll(async () => {
-  await resetOverrides();
+  await restoreChanged();
   await admin.from("tool_connections").delete().eq("tool_id", "rls-test-tool");
   await deleteLeftoverTestUsers(admin);
 });
@@ -69,7 +94,7 @@ describe("rls", () => {
     const { data } = await clients.adrien.from("agent_overrides").update({ name: "Pirate" }).eq("agent_id", "victor").select();
     expect(data ?? []).toHaveLength(0);
     const { data: row } = await admin.from("agent_overrides").select("name").eq("agent_id", "victor").single();
-    expect(row!.name).toBeNull();
+    expect(row!.name).toBe(before.get("victor")!.name);
   });
 
   it("adrien can rename romain (video wing)", async () => {
@@ -85,7 +110,7 @@ describe("rls", () => {
     expect(data ?? []).toHaveLength(0);
     expect(error).toBeNull();
     const { data: row } = await admin.from("agent_overrides").select("look").eq("agent_id", "adrien").single();
-    expect(row!.look).toBeNull();
+    expect(row!.look).toEqual(before.get("adrien")!.look);
   });
 
   it("a user can change their own look but not rename or look at a foreign wing agent", async () => {
@@ -112,6 +137,8 @@ describe("rls", () => {
     expect(long.error).not.toBeNull();
     const empty = await clients.adrien.from("agent_overrides").update({ name: "" }).eq("agent_id", "marc").select();
     expect(empty.error).not.toBeNull();
+    const { data: marc } = await admin.from("agent_overrides").select("name").eq("agent_id", "marc").single();
+    expect(marc!.name).toBe(before.get("marc")!.name);
   });
 
   it("any authenticated account can upsert tool_connections", async () => {

@@ -78,6 +78,8 @@ Le build télécharge la police Silkscreen depuis Google Fonts : Vercel doit avo
 - [ ] Connexion du compte de Maxime, puis de celui d'Adrien (chacun dans son navigateur ou après déconnexion).
 - [ ] Le rendu s'affiche : bureau, agents qui bougent, barre « Quartier Général », aucun « Toi » à l'écran.
 - [ ] Le plein écran fonctionne (bouton et touche Échap pour quitter).
-- [ ] Renommer un agent de son aile ; le nouveau nom apparaît aussi côté de l'autre compte après rechargement.
-- [ ] Modifier son avatar et l'enregistrer.
-- [ ] Ouvrir un logiciel et le connecter / déconnecter (connexion factice).
+- [ ] Le bureau tient dans la fenêtre (hors plein écran) : le fil de bulles, le sélecteur d'ambiance et le bouton « Plein écran » sont visibles sans défiler.
+- [ ] Avec les deux comptes ouverts côte à côte (deux navigateurs) : renommer un agent de son aile ; le nouveau nom apparaît sur l'autre compte **sans recharger** (temps réel).
+- [ ] Modifier son avatar et l'enregistrer ; le nouvel avatar apparaît sur l'autre compte **sans recharger**.
+- [ ] Ouvrir un logiciel et le connecter / déconnecter (connexion factice) ; l'état change sur l'autre compte **sans recharger**.
+- [ ] Laisser un onglet en arrière-plan quelques minutes, faire un changement depuis l'autre compte, revenir : l'onglet se met à jour tout seul.

@@ -1,9 +1,10 @@
 // Télécharge les logos des logiciels (versions figées) dans public/logos.
 // Exécuté uniquement sur la machine du développeur (`npm run logos`), jamais au runtime du site.
-// Le contenu téléchargé est traité comme de la donnée : on n'exécute rien.
+// Le contenu téléchargé est traité comme de la donnée : on n'exécute rien, et tout SVG actif est refusé.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertSafeSvg } from './svg-safety.mjs';
 
 const SIMPLE_ICONS = '16.30.0';
 const ICONIFY = { logos: '1.2.4', devicon: '1.2.80', arcticons: '1.2.60' };
@@ -70,7 +71,8 @@ let count = 0;
 for (const [id, src] of Object.entries(MAP)) {
   try {
     const svg = await build(src);
-    if (!svg.startsWith('<svg')) throw new Error('SVG invalide');
+    // refus bruyant : aucun logo avec script, gestionnaire on*, javascript: ou foreignObject
+    assertSafeSvg(svg, `${id} (${src.set}:${src.name})`);
     await writeFile(join(OUT, `${id}.svg`), svg);
     count++;
   } catch (e) {
