@@ -106,20 +106,33 @@ function setup(opts: RendererOptions = {}) {
 describe.skipIf(!canvasAvailable)("createRenderer", () => {
   it("sizes the canvas with fitCanvas and exposes the layout", () => {
     const { c, r } = setup();
-    r.resize(2048, 1240, false);
+    r.resize(2048, 1240, 1);
     expect(c.width).toBe(1024);
     expect(c.height).toBe(620);
     expect(c.style.width).toBe("2048px");
     expect(c.style.height).toBe("1240px");
     expect(r.layout()).toEqual({ scale: 2, offX: 32, offY: 54, cw: 1024, ch: 620 });
-    r.resize(3440, 1440, true);
-    expect(r.layout().ch).toBe(620);
-    expect(r.layout().cw).toBeGreaterThanOrEqual(1480);
+    r.resize(3440, 1440, 1);
+    expect(r.layout().ch).toBe(720);
+    expect(r.layout().cw).toBe(1720);
+  });
+
+  it("keeps whole device pixels: 1080p dpr 1 → ×2, 1440 × 900 dpr 2 → ×3", () => {
+    const { c, r } = setup();
+    r.resize(1920, 1080, 1);
+    expect([c.width, c.height]).toEqual([960, 540]);
+    expect([c.style.width, c.style.height]).toEqual(["1920px", "1080px"]);
+    expect(r.layout()).toEqual({ scale: 2, offX: 0, offY: 0, cw: 960, ch: 540 });
+    r.resize(1440, 900, 2);
+    expect([c.width, c.height]).toEqual([960, 600]);
+    expect([c.style.width, c.style.height]).toEqual(["1440px", "900px"]);
+    // layout().scale reste en px CSS par pixel de canvas (enseignes HTML)
+    expect(r.layout()).toEqual({ scale: 1.5, offX: 0, offY: 44, cw: 960, ch: 600 });
   });
 
   it("steps the source, draws frames in every mode and rebuilds the static layer on mode change", () => {
     const { r, tick, source, world } = setup();
-    r.resize(1024, 620, false);
+    r.resize(1024, 620, 1);
     r.setSelected("lucas");
     r.setHover("nina");
     r.setToolHighlight("google-drive");
@@ -140,8 +153,8 @@ describe.skipIf(!canvasAvailable)("createRenderer", () => {
 
   it("hitTest maps client coordinates to the nearest agent", () => {
     const { r, setRect, tick } = setup();
-    r.resize(2048, 1240, false);
-    setRect({ left: 50, top: 30, width: 2048, height: 1240 });
+    r.resize(1440, 900, 2);
+    setRect({ left: 50, top: 30, width: 1440, height: 900 });
     tick(0);
     const { scale, offX, offY } = r.layout();
     const [X, Y] = P(10, 10);
@@ -193,6 +206,28 @@ describe.skipIf(!canvasAvailable)("render loop resilience", () => {
       tick(16);
       expect(err).toHaveBeenCalledTimes(1);
       expect(cbs.length).toBe(1);
+    } finally {
+      err.mockRestore();
+    }
+  });
+
+  it("a throwing draw step inside save()/restore() never leaks the state stack", () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { c, tick, world } = setup();
+      const g = c.getContext("2d")!;
+      const save = vi.spyOn(g, "save");
+      const restore = vi.spyOn(g, "restore");
+      // nuit (23 h) : les halos sont dessinés entre save() et restore()
+      world.lights[0].on = vi.fn(() => {
+        throw new Error("lamp");
+      });
+      tick(0);
+      expect(err).toHaveBeenCalledTimes(1);
+      expect(save.mock.calls.length).toBeGreaterThan(0);
+      expect(restore.mock.calls.length).toBe(save.mock.calls.length);
+      expect(g.globalCompositeOperation).toBe("source-over");
+      expect(g.globalAlpha).toBe(1);
     } finally {
       err.mockRestore();
     }

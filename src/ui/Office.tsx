@@ -6,10 +6,11 @@ import { renameAgent, saveMyLook, setToolConnected, signOut } from "@/app/action
 import type { AgentId } from "@/data/agents";
 import type { RoomId } from "@/data/rooms";
 import type { ToolId } from "@/data/tools";
+import { officeViewport } from "@/engine/fit";
 import { createRenderer, type ModeChoice, type Renderer } from "@/engine/renderer";
 import { buildWorld } from "@/engine/world";
 import { createClient } from "@/lib/supabase/client";
-import { subscribeRealtime, type RealtimeClient, type RowChange } from "@/office/customization";
+import { readCustomizations, subscribeRealtime, type ReadClient, type RealtimeClient, type RowChange } from "@/office/customization";
 import { createOfficeStore, type OfficeInit, type OfficeStore } from "@/office/store";
 import { createOfficeSource, flashAt, isAtDesk, type AgentState, type Simulation, type SimulationOptions } from "@/sim/source";
 import { AgentPanel } from "./AgentPanel";
@@ -32,7 +33,8 @@ export interface OfficeDeps {
   buildWorld: typeof buildWorld;
   createSource: (opts: SimulationOptions) => Simulation;
   actions: OfficeActions & { signOut(): Promise<void> };
-  realtimeClient: () => RealtimeClient | null;
+  /** Client temps réel ; s'il sait aussi lire (`from`), l'onglet se remet à jour après une coupure. */
+  realtimeClient: () => (RealtimeClient & Partial<ReadClient>) | null;
   /** Logos des badges flottants (accesseur passé au renderer). */
   logoImages: () => (id: ToolId) => CanvasImageSource | null;
   navigate: (href: string) => void;
@@ -43,7 +45,7 @@ const DEFAULT_DEPS: OfficeDeps = {
   buildWorld,
   createSource: createOfficeSource,
   actions: { renameAgent, saveMyLook, setToolConnected, signOut },
-  realtimeClient: () => createClient() as unknown as RealtimeClient,
+  realtimeClient: () => createClient() as unknown as RealtimeClient & ReadClient,
   logoImages: loadLogoBadges,
   navigate: (href) => window.location.assign(href),
 };
@@ -99,14 +101,24 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
     setPopStyle({ left, top: r.bottom - wr.top + 12 });
   }, []);
 
-  /* ---- taille : largeur du conteneur, ou tout l'écran en plein écran ---- */
+  /* ---- taille : la fenêtre visible sous le haut du bureau, ou tout l'écran en plein écran ---- */
   const fit = useCallback(() => {
     const r = rendererRef.current;
     const wrap = wrapRef.current;
     if (!r || !wrap) return;
     const fs = document.fullscreenElement === wrap;
-    if (fs) r.resize(window.innerWidth, window.innerHeight, true);
-    else r.resize(wrap.clientWidth || window.innerWidth, 0, false);
+    const dpr = window.devicePixelRatio || 1;
+    if (fs) r.resize(window.innerWidth, window.innerHeight, dpr);
+    else {
+      const { W, H } = officeViewport({
+        containerWidth: wrap.clientWidth,
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        // position dans le document : ne dépend pas du défilement
+        top: wrap.getBoundingClientRect().top + window.scrollY,
+      });
+      r.resize(W, H, dpr);
+    }
     const L = r.layout();
     setLayout({ scale: L.scale, offX: L.offX, offY: L.offY });
     setFullscreen(fs);
@@ -157,17 +169,23 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
   useEffect(() => {
     const client = deps.realtimeClient();
     if (!client) return;
-    return subscribeRealtime(client, (c: RowChange) => {
-      if (c.table !== "tool_connections" || !TOOL_BY_ID.has(c.row.tool_id as ToolId)) {
+    const from = client.from;
+    const resync = typeof from === "function" ? () => readCustomizations({ from: from.bind(client) }) : undefined;
+    return subscribeRealtime(
+      client,
+      (c: RowChange) => {
+        if (c.table !== "tool_connections" || !TOOL_BY_ID.has(c.row.tool_id as ToolId)) {
+          store.apply(c);
+          return;
+        }
+        const id = c.row.tool_id as ToolId;
+        const was = store.connected.has(id);
         store.apply(c);
-        return;
-      }
-      const id = c.row.tool_id as ToolId;
-      const was = store.connected.has(id);
-      store.apply(c);
-      // l'écho de notre propre changement ne change rien (déjà appliqué en optimiste)
-      if (store.connected.has(id) !== was) toolEvent(store, id, c.row.connected);
-    });
+        // l'écho de notre propre changement (ou une relecture identique) ne change rien
+        if (store.connected.has(id) !== was) toolEvent(store, id, c.row.connected);
+      },
+      { resync },
+    );
   }, [deps, store]);
 
   useEffect(() => {
@@ -180,10 +198,23 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
     document.addEventListener("fullscreenchange", onResize);
     const ro = typeof ResizeObserver === "function" && wrap ? new ResizeObserver(onResize) : null;
     if (ro && wrap) ro.observe(wrap);
+    // fenêtre déplacée vers un écran d'une autre densité : la requête suit le dpr courant
+    let mq: MediaQueryList | null = null;
+    const watchDpr = () => {
+      mq?.removeEventListener?.("change", onDpr);
+      mq = typeof window.matchMedia === "function" ? window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`) : null;
+      mq?.addEventListener?.("change", onDpr);
+    };
+    function onDpr() {
+      onResize();
+      watchDpr();
+    }
+    watchDpr();
     return () => {
       window.removeEventListener("resize", onResize);
       document.removeEventListener("fullscreenchange", onResize);
       ro?.disconnect();
+      mq?.removeEventListener?.("change", onDpr);
     };
   }, [fit, placePopover]);
 

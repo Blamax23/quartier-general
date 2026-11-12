@@ -4,7 +4,7 @@ import { TOOLS, type ToolId } from "@/data/tools";
 import { flashAt, isAtDesk, type AgentState, type OfficeSource } from "@/sim/source";
 import { OUTLINE, avatarParts, drawAvatar } from "./avatar";
 import { CAR, makeCar } from "./car";
-import { MIN_H, MIN_W, clientToScene, fitCanvas, modeForHour, type Fit } from "./fit";
+import { clientToScene, fitCanvas, modeForHour, type Fit } from "./fit";
 import { drawText, textWidth } from "./font";
 import { buildBackground, drawClouds, groundClip } from "./ground";
 import { HH, HW, P, up } from "./iso";
@@ -44,9 +44,12 @@ export interface Renderer {
   /** Fait clignoter le contour du sol de la salle pendant 5 s. */
   pulseRoom(roomId: RoomId): void;
   hitTest(clientX: number, clientY: number): AgentId | null;
-  /** Taille affichée en px d'écran ; hors plein écran, H ≤ 0 prend la hauteur au ratio 1024 × 620. */
-  resize(W: number, H: number, fullscreen: boolean): void;
-  /** Échelle et décalages : un point de scène (x, y) s'affiche en ((x + offX) × scale, (y + offY) × scale). */
+  /**
+   * Taille affichée W × H en px CSS, `dpr` pixels physiques par px CSS (1 par défaut) :
+   * le canvas est dimensionné par fitCanvas (échelle entière en pixels physiques dès ×2).
+   */
+  resize(W: number, H: number, dpr?: number): void;
+  /** Échelle (px CSS par pixel de canvas) et décalages : un point de scène (x, y) s'affiche en ((x + offX) × scale, (y + offY) × scale). */
   layout(): Layout;
   destroy(): void;
 }
@@ -175,7 +178,7 @@ export function createRenderer(
   const phase = new Map<AgentId, number>(AGENTS.map((a, i) => [a.id, (i * 1.37) % 6]));
   const glowCache = new Map<string, HTMLCanvasElement>();
 
-  let fit: Fit = fitCanvas(MIN_W, MIN_H);
+  let fit: Fit = fitCanvas(0, 0);
   let choice: ModeChoice = "auto";
   let mode: Mode = modeForHour(now().getHours());
   let lastAuto = 0;
@@ -288,29 +291,36 @@ export function createRenderer(
     }
 
     // 7. teinte d'ambiance, limitée au sol et au bâtiment
+    // try/finally : une erreur ne laisse jamais le clip ni l'état empilés pour les images suivantes
     if (amb.op > 0) {
       g.save();
-      groundClip(g);
-      g.globalCompositeOperation = "multiply";
-      g.globalAlpha = amb.op;
-      g.fillStyle = amb.tint;
-      g.fillRect(-offX, -offY, cw, ch);
-      g.restore();
+      try {
+        groundClip(g);
+        g.globalCompositeOperation = "multiply";
+        g.globalAlpha = amb.op;
+        g.fillStyle = amb.tint;
+        g.fillRect(-offX, -offY, cw, ch);
+      } finally {
+        g.restore();
+      }
     }
 
     // 8. halos lumineux additifs (écrans allumés, lampes, réverbères)
     if (amb.light > 0) {
       g.save();
-      g.globalCompositeOperation = "lighter";
-      g.globalAlpha = 0.35 * amb.light;
-      const t = simTime();
-      for (const a of agents) {
-        const fl = flashAt(a, t);
-        const gp = world.glowPoints.get(a.id);
-        if (gp && (isAtDesk(a) || fl)) g.drawImage(glow(fl ?? SCREEN_GLOW, 14), gp[0] - 14, gp[1] - 14);
+      try {
+        g.globalCompositeOperation = "lighter";
+        g.globalAlpha = 0.35 * amb.light;
+        const t = simTime();
+        for (const a of agents) {
+          const fl = flashAt(a, t);
+          const gp = world.glowPoints.get(a.id);
+          if (gp && (isAtDesk(a) || fl)) g.drawImage(glow(fl ?? SCREEN_GLOW, 14), gp[0] - 14, gp[1] - 14);
+        }
+        for (const l of world.lights) if (l.on()) g.drawImage(glow(l.color, l.r), l.x - l.r, l.y - l.r);
+      } finally {
+        g.restore();
       }
-      for (const l of world.lights) if (l.on()) g.drawImage(glow(l.color, l.r), l.x - l.r, l.y - l.r);
-      g.restore();
     }
 
     // 9. bulles, étiquettes, badges d'outil, salle mise en évidence
@@ -438,12 +448,11 @@ export function createRenderer(
       const [x, y] = clientToScene(clientX, clientY, canvas.getBoundingClientRect(), fit);
       return hitAgent(source.agents(), x, y);
     },
-    resize(W, H, fullscreen) {
-      const h = !fullscreen && !(H > 0) ? Math.round((W * MIN_H) / MIN_W) : H;
-      fit = fitCanvas(W, h);
+    resize(W, H, dpr = 1) {
+      fit = fitCanvas(W, H, dpr);
       applySize();
       canvas.style.width = `${W}px`;
-      canvas.style.height = `${h}px`;
+      canvas.style.height = `${H}px`;
       canvas.style.imageRendering = "pixelated";
       // redessine aussitôt : changer la taille du canvas l'efface
       if (!destroyed) draw();

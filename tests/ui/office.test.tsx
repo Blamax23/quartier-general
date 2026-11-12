@@ -209,12 +209,63 @@ describe("Office", () => {
     act(() => {
       document.dispatchEvent(new Event("fullscreenchange"));
     });
-    expect(renderer.resize).toHaveBeenLastCalledWith(window.innerWidth, window.innerHeight, true);
+    expect(renderer.resize).toHaveBeenLastCalledWith(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1);
     Object.defineProperty(document, "fullscreenElement", { configurable: true, get: () => null });
     act(() => {
       document.dispatchEvent(new Event("fullscreenchange"));
     });
-    expect(renderer.resize.mock.lastCall?.[2]).toBe(false);
+    expect(container.querySelector(".qg-office")).not.toHaveClass("is-fs");
+  });
+
+  it("outside fullscreen the office fits the visible window (width of its container, height below its top)", () => {
+    const saved = { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio, y: window.scrollY };
+    const set = (k: string, v: number) => Object.defineProperty(window, k, { configurable: true, writable: true, value: v });
+    try {
+      const { container } = mount();
+      const wrap = container.querySelector(".qg-office") as HTMLElement;
+      Object.defineProperty(wrap, "clientWidth", { configurable: true, get: () => 1900 });
+      // 70 px au-dessus du bureau dans le document, page défilée de 30 px : top client = 40
+      wrap.getBoundingClientRect = () => ({ top: 40, left: 0, width: 1900, height: 0, right: 1900, bottom: 40, x: 0, y: 40, toJSON: () => ({}) });
+      set("innerWidth", 1920);
+      set("innerHeight", 970);
+      set("devicePixelRatio", 2);
+      set("scrollY", 30);
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(renderer.resize).toHaveBeenLastCalledWith(1900, 900, 2);
+      // fenêtre minuscule : hauteur minimale
+      set("innerHeight", 300);
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(renderer.resize).toHaveBeenLastCalledWith(1900, 480, 2);
+    } finally {
+      set("innerWidth", saved.w);
+      set("innerHeight", saved.h);
+      set("devicePixelRatio", saved.dpr);
+      set("scrollY", saved.y);
+    }
+  });
+
+  it("a tab coming back to the foreground re-reads both tables and catches up", async () => {
+    const rt = fakeRealtime();
+    const from = vi.fn((t: string) => ({
+      select: async () => ({
+        data: t === "agent_overrides" ? [{ agent_id: "lucas", wing: "video", name: "Lucien", look: null }] : [{ tool_id: "github", connected: true }],
+        error: null,
+      }),
+    }));
+    mount({ realtimeClient: () => ({ ...rt.client, from }) });
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(from).toHaveBeenCalledWith("agent_overrides");
+    expect(from).toHaveBeenCalledWith("tool_connections");
+    fireEvent.click(screen.getByRole("button", { name: /Équipe/ }));
+    expect(within(screen.getByRole("menu", { name: "Équipe" })).getByRole("menuitem", { name: /Lucien/ })).toBeInTheDocument();
   });
 
   it("a realtime rename from the other account shows everywhere without reload", () => {
