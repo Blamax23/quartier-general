@@ -10,6 +10,17 @@ export function isPublicPath(path: string): boolean {
   );
 }
 
+/**
+ * Redirection à faire, ou null. Une action serveur (en-tête `Next-Action`) passe toujours :
+ * avec une session expirée elle renvoie elle-même 401 et le client part vers /login.
+ */
+export function shouldRedirect(path: string, hasUser: boolean, headers: Headers): '/login' | '/' | null {
+  if (headers.has('next-action')) return null;
+  if (!hasUser && !isPublicPath(path)) return '/login';
+  if (hasUser && path === '/login') return '/';
+  return null;
+}
+
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   let response = NextResponse.next({ request });
@@ -32,9 +43,8 @@ export async function proxy(request: NextRequest) {
     return r;
   };
 
-  if (!data.user && !isPublicPath(path)) return redirect('/login');
-  if (data.user && path === '/login') return redirect('/');
-  return response;
+  const to = shouldRedirect(path, Boolean(data.user), request.headers);
+  return to ? redirect(to) : response;
 }
 
 export const config = {

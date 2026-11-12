@@ -10,3 +10,7 @@ next-env.d.ts
 /coverage/
 /test-results/
 /playwright-report/
+
+# régénérés par `next dev`
+/AGENTS.md
+/CLAUDE.md
