@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { canvasAvailable, createCanvas } from "./nodeCanvas";
+import { canvasAvailable, createCanvas, SKIP_REASON } from "./nodeCanvas";
 import { describe, expect, it } from "vitest";
 import { AGENTS, deskRect } from "@/data/agents";
 import { ROOMS, type Room, type RoomId } from "@/data/rooms";
@@ -351,3 +351,5 @@ describe.skipIf(!canvasAvailable)("décor extérieur", () => {
     expect(countColor(car.canvases[0], "#ffffff")).toBeGreaterThan(10);
   });
 });
+
+it.runIf(!canvasAvailable)("canvas indisponible : tests de rendu ignorés", (ctx) => ctx.skip(SKIP_REASON));

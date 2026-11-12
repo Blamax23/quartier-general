@@ -6,7 +6,7 @@ import { lookSchema } from "@/data/lookSchema";
 import { AvatarEditor } from "@/ui/AvatarEditor";
 import { createCommands } from "@/ui/commands";
 import { mkStore } from "./helpers";
-import { canvasAvailable } from "../engine/nodeCanvas";
+import { canvasAvailable, SKIP_REASON } from "../engine/nodeCanvas";
 
 const base = AGENTS.find((a) => a.id === "maxime")!.look;
 
@@ -81,3 +81,5 @@ describe("AvatarEditor", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+it.runIf(!canvasAvailable)("canvas indisponible : tests de rendu ignorés", (ctx) => ctx.skip(SKIP_REASON));

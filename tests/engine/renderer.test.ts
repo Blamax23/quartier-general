@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { canvasAvailable, createCanvas } from "./nodeCanvas";
+import { canvasAvailable, createCanvas, SKIP_REASON } from "./nodeCanvas";
 import { describe, expect, it, vi } from "vitest";
 import { AGENTS, type AgentId } from "@/data/agents";
 import { P } from "@/engine/iso";
@@ -232,3 +232,5 @@ describe.skipIf(!canvasAvailable)("render loop resilience", () => {
     }
   });
 });
+
+it.runIf(!canvasAvailable)("canvas indisponible : tests de rendu ignorés", (ctx) => ctx.skip(SKIP_REASON));

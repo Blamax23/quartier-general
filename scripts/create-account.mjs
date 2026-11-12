@@ -12,13 +12,27 @@ if (!email || !password || !firstName || !["dev", "video"].includes(wing) || !ag
   process.exit(1);
 }
 
+const WING_OF = { maxime: "dev", adrien: "video" };
+if (!(agentId in WING_OF) || WING_OF[agentId] !== wing) {
+  console.error("agent_id doit être « maxime » (aile dev) ou « adrien » (aile video), avec l'aile correspondante.");
+  process.exit(1);
+}
+
 let url = process.env.SUPABASE_URL;
 let key = process.env.SUPABASE_SERVICE_ROLE_KEY;
 if (!url || !key) {
-  const out = execSync("npx supabase status -o env", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  let out = "";
+  try {
+    out = execSync("npx supabase status -o env", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {}
   const get = (k) => out.match(new RegExp(`^${k}="?(.*?)"?$`, "m"))?.[1];
   url ||= get("API_URL");
   key ||= get("SERVICE_ROLE_KEY");
+}
+
+if (!url || !key) {
+  console.error("URL ou clé service_role introuvable : lance `npx supabase start`, ou définis SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY.");
+  process.exit(1);
 }
 
 const admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
