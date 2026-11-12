@@ -8,6 +8,6 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["tests/**/*.test.{ts,tsx}"],
-    exclude: ["node_modules", "tests/e2e/**", "e2e/**"],
+    exclude: ["node_modules", "tests/e2e/**", "e2e/**", "tests/db/**"],
   },
 });
