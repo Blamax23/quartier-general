@@ -1,0 +1,159 @@
+// @vitest-environment node
+import { createCanvas } from "canvas";
+import { describe, expect, it, vi } from "vitest";
+import { AGENTS, type AgentId } from "@/data/agents";
+import { P } from "@/engine/iso";
+import { createRenderer, hitAgent, robotX, splitBubble } from "@/engine/renderer";
+import { makeCanvas, setCanvasFactory } from "@/engine/sprites";
+import type { Mode, World } from "@/engine/world";
+import type { AgentState, OfficeSource, OfficeWorld } from "@/sim/source";
+
+setCanvasFactory((w, h) => createCanvas(w, h) as unknown as HTMLCanvasElement);
+
+function agent(id: AgentId, x: number, y: number, extra: Partial<AgentState> = {}): AgentState {
+  return {
+    id, x, y, dir: "S", pose: "stand", state: "walk", hidden: false, hold: null,
+    bubble: "", activity: "", flashColor: null, flashUntil: 0, ...extra,
+  };
+}
+
+describe("hitAgent", () => {
+  it("finds the visible agent whose box (±8, −38..+2) holds the point", () => {
+    const a = agent("lucas", 10, 10);
+    const [X, Y] = P(10, 10);
+    expect(hitAgent([a], X, Y - 20)).toBe("lucas");
+    expect(hitAgent([a], X + 7.9, Y + 1.9)).toBe("lucas");
+    expect(hitAgent([a], X + 8.1, Y - 20)).toBeNull();
+    expect(hitAgent([a], X, Y - 38.1)).toBeNull();
+    expect(hitAgent([{ ...a, hidden: true }], X, Y - 20)).toBeNull();
+  });
+
+  it("prefers the agent whose feet are nearest the point", () => {
+    const far = agent("tom", 10, 10);
+    const near = agent("enzo", 10.5, 10.5); // même X écran, 6 px plus bas
+    const [X, Y] = P(10.5, 10.5);
+    expect(hitAgent([far, near], X, Y - 1)).toBe("enzo");
+    expect(hitAgent([near, far], X, Y - 12)).toBe("tom");
+  });
+});
+
+describe("splitBubble", () => {
+  it("splits a leading emoji (with variation selector) from the pixel-font text", () => {
+    expect(splitBubble("☕")).toEqual({ emoji: "☕", text: "" });
+    expect(splitBubble("🖨️ Impression")).toEqual({ emoji: "🖨️", text: "Impression" });
+    expect(splitBubble("Best-of en ligne !")).toEqual({ emoji: "", text: "Best-of en ligne !" });
+  });
+});
+
+describe("robotX", () => {
+  it("shuttles along the hall between 1.5 and 46.5 at 1.3 tile/s", () => {
+    let prev = robotX(0);
+    for (let t = 0.1; t < 200; t += 0.1) {
+      const x = robotX(t);
+      expect(x).toBeGreaterThanOrEqual(1.5);
+      expect(x).toBeLessThanOrEqual(46.5);
+      expect(Math.abs(x - prev)).toBeLessThanOrEqual(1.3 * 0.1 + 1e-9);
+      prev = x;
+    }
+  });
+});
+
+function fakeWorld() {
+  return {
+    sprites: [],
+    lights: [{ x: 100, y: 100, r: 10, color: "#ffd27f", on: () => true }],
+    glowPoints: new Map(),
+    deskOf: () => [0, 0, 1, 1],
+    staticLayer: vi.fn<(m: Mode) => HTMLCanvasElement>(() => makeCanvas(960, 540)),
+  } satisfies World;
+}
+
+function fakeSource(agents: AgentState[]) {
+  const w: OfficeWorld = { cafe: true, micro: false, print: false, frigo: false, wc: false, away: true, car: { dx: -2, state: "out" } };
+  return {
+    start() {}, stop() {}, step: vi.fn<(dt: number) => void>(), agents: () => agents, world: () => w, onEvent: () => () => {},
+  } satisfies OfficeSource;
+}
+
+function setup() {
+  const c = createCanvas(10, 10) as unknown as HTMLCanvasElement & { style: Record<string, string> };
+  Object.assign(c, { style: {} });
+  let rect = { left: 0, top: 0, width: 1024, height: 620 };
+  (c as unknown as { getBoundingClientRect: () => typeof rect }).getBoundingClientRect = () => rect;
+  const cbs: FrameRequestCallback[] = [];
+  const raf = vi.fn((cb: FrameRequestCallback) => cbs.push(cb));
+  const cancelRaf = vi.fn();
+  const world = fakeWorld();
+  const agents = [
+    agent("lucas", 10, 10, { bubble: "☕ Pause", hold: "mug" }),
+    agent("nina", 3.2, 10.3, { pose: "sit", state: "desk", dir: "N", flashColor: "#ffb347", flashUntil: 99 }),
+    agent("zoe", 25, 4, { watering: true, state: "stay" }),
+  ];
+  const source = fakeSource(agents);
+  const look = (id: AgentId) => AGENTS.find((a) => a.id === id)!.look;
+  const r = createRenderer(c, world, source, look, (id) => id.toUpperCase(), {
+    usersOf: () => ["lucas"],
+    logoImage: () => null,
+    raf,
+    cancelRaf,
+    now: () => new Date(2026, 10, 12, 23, 0),
+  });
+  const tick = (ms: number) => cbs.shift()!(ms);
+  return { c, r, raf, cancelRaf, world, source, tick, setRect: (v: typeof rect) => (rect = v) };
+}
+
+describe("createRenderer", () => {
+  it("sizes the canvas with fitCanvas and exposes the layout", () => {
+    const { c, r } = setup();
+    r.resize(2048, 1240, false);
+    expect(c.width).toBe(1024);
+    expect(c.height).toBe(620);
+    expect(c.style.width).toBe("2048px");
+    expect(c.style.height).toBe("1240px");
+    expect(r.layout()).toEqual({ scale: 2, offX: 32, offY: 54, cw: 1024, ch: 620 });
+    r.resize(3440, 1440, true);
+    expect(r.layout().ch).toBe(620);
+    expect(r.layout().cw).toBeGreaterThanOrEqual(1480);
+  });
+
+  it("steps the source, draws frames in every mode and rebuilds the static layer on mode change", () => {
+    const { r, tick, source, world } = setup();
+    r.resize(1024, 620, false);
+    r.setSelected("lucas");
+    r.setHover("nina");
+    r.setToolHighlight("google-drive");
+    r.pulseRoom("derush");
+    tick(1000);
+    tick(1016);
+    expect(source.step).toHaveBeenCalled();
+    const dt = source.step.mock.calls.at(-1)![0] as number;
+    expect(dt).toBeCloseTo(0.016, 3);
+    // horloge injectée à 23 h : auto → nuit
+    expect(world.staticLayer).toHaveBeenLastCalledWith("nuit");
+    for (const m of ["matin", "jour", "soir"] as const) {
+      r.setMode(m);
+      tick(1032);
+      expect(world.staticLayer).toHaveBeenLastCalledWith(m);
+    }
+  });
+
+  it("hitTest maps client coordinates to the nearest agent", () => {
+    const { r, setRect, tick } = setup();
+    r.resize(2048, 1240, false);
+    setRect({ left: 50, top: 30, width: 2048, height: 1240 });
+    tick(0);
+    const { scale, offX, offY } = r.layout();
+    const [X, Y] = P(10, 10);
+    expect(r.hitTest(50 + (X + offX) * scale, 30 + (Y - 15 + offY) * scale)).toBe("lucas");
+    expect(r.hitTest(50, 30)).toBeNull();
+  });
+
+  it("destroy cancels the loop", () => {
+    const { r, raf, cancelRaf, tick } = setup();
+    tick(0);
+    const n = raf.mock.calls.length;
+    r.destroy();
+    expect(cancelRaf).toHaveBeenCalled();
+    expect(raf.mock.calls.length).toBe(n);
+  });
+});
