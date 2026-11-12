@@ -6,6 +6,7 @@ import { lookSchema } from "@/data/lookSchema";
 import { AvatarEditor } from "@/ui/AvatarEditor";
 import { createCommands } from "@/ui/commands";
 import { mkStore } from "./helpers";
+import { canvasAvailable } from "../engine/nodeCanvas";
 
 const base = AGENTS.find((a) => a.id === "maxime")!.look;
 
@@ -31,7 +32,7 @@ describe("AvatarEditor", () => {
       expect(within(acc).getByRole("button", { name: label })).toBeInTheDocument();
   });
 
-  it("redraws the preview on every change", () => {
+  it.skipIf(!canvasAvailable)("redraws the preview on every change", () => {
     const { dialog, preview } = setup();
     const canvas = dialog.querySelector("canvas.preview") as HTMLCanvasElement;
     expect(canvas.style.width).toBe("72px"); // 24 px × 3

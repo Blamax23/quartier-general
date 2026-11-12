@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { createCanvas } from "canvas";
+import { canvasAvailable, createCanvas } from "./nodeCanvas";
 import { describe, expect, it } from "vitest";
 import { AGENTS, deskRect } from "@/data/agents";
 import { ROOMS, type Room, type RoomId } from "@/data/rooms";
@@ -31,7 +31,7 @@ const overlaps = (s: Segment, a: number, b: number) =>
   s.a < b - 1e-6 && s.b > a + 1e-6;
 
 // Canvas 2D réel sous Node (paquet `canvas`), avant toute construction.
-setCanvasFactory((w, h) => createCanvas(w, h) as unknown as HTMLCanvasElement);
+if (canvasAvailable) setCanvasFactory((w, h) => createCanvas(w, h) as unknown as HTMLCanvasElement);
 
 function pixels(c: HTMLCanvasElement): Uint8ClampedArray {
   return c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
@@ -52,7 +52,7 @@ function same(a: HTMLCanvasElement, b: HTMLCanvasElement): boolean {
   return x.length === y.length && x.every((v, i) => v === y[i]);
 }
 
-describe("wallSegments", () => {
+describe.skipIf(!canvasAvailable)("wallSegments", () => {
   it("web : saute le segment de porte x∈[35,36] côté bas", () => {
     const bottom = wallSegments(room("web")).filter(
       (s) => s.axis === "x" && s.c === 13,
@@ -118,7 +118,7 @@ describe("wallSegments", () => {
   });
 });
 
-describe("deskLayout", () => {
+describe.skipIf(!canvasAvailable)("deskLayout", () => {
   it("écran visible côté agent pour N et W uniquement", () => {
     for (const a of AGENTS) {
       const L = deskLayout(a);
@@ -131,7 +131,7 @@ describe("deskLayout", () => {
   });
 });
 
-describe("sprites", () => {
+describe.skipIf(!canvasAvailable)("sprites", () => {
   it("hull : enveloppe convexe d'un carré avec point intérieur", () => {
     const h = hull([
       [0, 0],
@@ -205,7 +205,7 @@ describe("sprites", () => {
   });
 });
 
-describe("buildWorld", () => {
+describe.skipIf(!canvasAvailable)("buildWorld", () => {
   const on = new Set<string>();
   const env: WorldEnv = {
     screenOn: (id) => on.has(id),
@@ -220,7 +220,7 @@ describe("buildWorld", () => {
     },
     time: () => 0,
   };
-  const world = buildWorld(env);
+  const world = canvasAvailable ? buildWorld(env) : (undefined as never);
   const desks = (): Sprite[] =>
     world.sprites.filter((s) => s.id?.startsWith("desk:"));
 
@@ -311,7 +311,7 @@ describe("buildWorld", () => {
   });
 });
 
-describe("textes en français", () => {
+describe.skipIf(!canvasAvailable)("textes en français", () => {
   it("les titres de tableaux tiennent dans leur panneau", () => {
     const boards = PROPS.filter((p) => p.kind === "board");
     let checked = 0;
@@ -331,7 +331,7 @@ describe("textes en français", () => {
   });
 });
 
-describe("décor extérieur", () => {
+describe.skipIf(!canvasAvailable)("décor extérieur", () => {
   it("buildBackground : taille du canvas, ciel différent la nuit", () => {
     const a = buildBackground("jour", 1024, 620, 32, 54);
     const b = buildBackground("nuit", 1024, 620, 32, 54);

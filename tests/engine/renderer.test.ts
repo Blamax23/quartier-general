@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { createCanvas } from "canvas";
+import { canvasAvailable, createCanvas } from "./nodeCanvas";
 import { describe, expect, it, vi } from "vitest";
 import { AGENTS, type AgentId } from "@/data/agents";
 import { P } from "@/engine/iso";
@@ -8,7 +8,7 @@ import { makeCanvas, setCanvasFactory } from "@/engine/sprites";
 import type { Mode, World } from "@/engine/world";
 import type { AgentState, OfficeSource, OfficeWorld } from "@/sim/source";
 
-setCanvasFactory((w, h) => createCanvas(w, h) as unknown as HTMLCanvasElement);
+if (canvasAvailable) setCanvasFactory((w, h) => createCanvas(w, h) as unknown as HTMLCanvasElement);
 
 function agent(id: AgentId, x: number, y: number, extra: Partial<AgentState> = {}): AgentState {
   return {
@@ -17,7 +17,7 @@ function agent(id: AgentId, x: number, y: number, extra: Partial<AgentState> = {
   };
 }
 
-describe("hitAgent", () => {
+describe.skipIf(!canvasAvailable)("hitAgent", () => {
   it("finds the visible agent whose box (±8, −38..+2) holds the point", () => {
     const a = agent("lucas", 10, 10);
     const [X, Y] = P(10, 10);
@@ -37,7 +37,7 @@ describe("hitAgent", () => {
   });
 });
 
-describe("splitBubble", () => {
+describe.skipIf(!canvasAvailable)("splitBubble", () => {
   it("splits a leading emoji (with variation selector) from the pixel-font text", () => {
     expect(splitBubble("☕")).toEqual({ emoji: "☕", text: "" });
     expect(splitBubble("🖨️ Impression")).toEqual({ emoji: "🖨️", text: "Impression" });
@@ -45,7 +45,7 @@ describe("splitBubble", () => {
   });
 });
 
-describe("robotX", () => {
+describe.skipIf(!canvasAvailable)("robotX", () => {
   it("shuttles along the hall between 1.5 and 46.5 at 1.3 tile/s", () => {
     let prev = robotX(0);
     for (let t = 0.1; t < 200; t += 0.1) {
@@ -103,7 +103,7 @@ function setup(opts: RendererOptions = {}) {
   return { c, r, cbs, raf, cancelRaf, world, source, tick, setRect: (v: typeof rect) => (rect = v) };
 }
 
-describe("createRenderer", () => {
+describe.skipIf(!canvasAvailable)("createRenderer", () => {
   it("sizes the canvas with fitCanvas and exposes the layout", () => {
     const { c, r } = setup();
     r.resize(2048, 1240, false);
@@ -159,7 +159,7 @@ describe("createRenderer", () => {
   });
 });
 
-describe("render loop resilience", () => {
+describe.skipIf(!canvasAvailable)("render loop resilience", () => {
   it("keeps the loop alive when step throws, and draws on the next tick", () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
     try {

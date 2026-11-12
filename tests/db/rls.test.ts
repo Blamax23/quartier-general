@@ -1,36 +1,24 @@
-import { execSync } from "node:child_process";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  adminClient,
+  clientOptions as opts,
+  createTestUser,
+  deleteLeftoverTestUsers,
+  localEnv,
+  prepareSlate,
+  type TestUser,
+} from "../support/testUsers";
 
-// Clés locales lues au démarrage depuis `supabase status` (ou variables d'environnement).
-function localEnv(): Record<string, string> {
-  const out = execSync("npx supabase status -o env", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-  const env: Record<string, string> = {};
-  for (const line of out.split("\n")) {
-    const m = line.match(/^([A-Z_]+)="?(.*?)"?$/);
-    if (m) env[m[1]] = m[2];
-  }
-  return env;
-}
-
-const env = process.env.SUPABASE_TEST_URL
-  ? {
-      API_URL: process.env.SUPABASE_TEST_URL,
-      ANON_KEY: process.env.SUPABASE_TEST_ANON_KEY ?? "",
-      SERVICE_ROLE_KEY: process.env.SUPABASE_TEST_SERVICE_ROLE_KEY ?? "",
-    }
-  : localEnv();
-
-const opts = { auth: { persistSession: false, autoRefreshToken: false } };
-const admin = createClient(env.API_URL, env.SERVICE_ROLE_KEY, opts);
+// Utilisateurs jetables `qg-test-*` du Supabase local (voir tests/support/testUsers.ts).
+const env = localEnv();
+const admin = adminClient(env);
 const anon = createClient(env.API_URL, env.ANON_KEY, opts);
 
-const PASSWORD = "test-only-" + Math.random().toString(36).slice(2);
-const stamp = Date.now();
 const users = {
-  maxime: { email: `maxime-${stamp}@qg-test.local`, wing: "dev", firstName: "Maxime", id: "" },
-  adrien: { email: `adrien-${stamp}@qg-test.local`, wing: "video", firstName: "Adrien", id: "" },
-} as const;
+  maxime: { agentId: "maxime", firstName: "Maxime", wing: "dev" },
+  adrien: { agentId: "adrien", firstName: "Adrien", wing: "video" },
+} as { maxime: TestUser; adrien: TestUser };
 type Who = keyof typeof users;
 const clients = {} as Record<Who, SupabaseClient>;
 
@@ -40,15 +28,13 @@ async function resetOverrides() {
 }
 
 beforeAll(async () => {
+  await prepareSlate(admin);
   for (const who of Object.keys(users) as Who[]) {
-    const u = users[who];
-    const { data, error } = await admin.auth.admin.createUser({ email: u.email, password: PASSWORD, email_confirm: true });
-    expect(error).toBeNull();
-    (u as { id: string }).id = data.user!.id;
-    const ins = await admin.from("accounts").insert({ user_id: u.id, first_name: u.firstName, wing: u.wing, agent_id: who });
-    expect(ins.error).toBeNull();
+    const { agentId, firstName, wing } = users[who];
+    const u = await createTestUser(admin, { agentId, firstName, wing });
+    users[who] = u;
     const c = createClient(env.API_URL, env.ANON_KEY, opts);
-    const s = await c.auth.signInWithPassword({ email: u.email, password: PASSWORD });
+    const s = await c.auth.signInWithPassword({ email: u.email, password: u.password });
     expect(s.error).toBeNull();
     clients[who] = c;
   }
@@ -58,7 +44,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await resetOverrides();
   await admin.from("tool_connections").delete().eq("tool_id", "rls-test-tool");
-  for (const u of Object.values(users)) if (u.id) await admin.auth.admin.deleteUser(u.id);
+  await deleteLeftoverTestUsers(admin);
 });
 
 describe("rls", () => {
