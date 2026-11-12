@@ -1,0 +1,24 @@
+'use server';
+
+import { redirect } from 'next/navigation';
+import { createClient } from '@/lib/supabase/server';
+import type { ActionResult } from './actionResult';
+import { renameAgentCore, saveMyLookCore, setToolConnectedCore } from './actionsCore';
+
+export async function renameAgent(agentId: string, name: string): Promise<ActionResult> {
+  return renameAgentCore(await createClient(), agentId, name);
+}
+
+export async function saveMyLook(look: unknown): Promise<ActionResult> {
+  return saveMyLookCore(await createClient(), look);
+}
+
+export async function setToolConnected(toolId: string, connected: boolean): Promise<ActionResult> {
+  return setToolConnectedCore(await createClient(), toolId, connected);
+}
+
+export async function signOut(): Promise<void> {
+  const db = await createClient();
+  await db.auth.signOut();
+  redirect('/login');
+}
