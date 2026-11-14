@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { handleActionResult } from "@/app/actionResult";
 import type { ProjectRow } from "@/data/missions";
 import type { MissionActions } from "./commands";
@@ -18,10 +18,12 @@ export interface MissionFormProps {
   navigate(href: string): void;
   /** Appelé une fois la demande acceptée par le serveur. */
   onDone(): void;
+  /** Vrai tant qu'un brouillon existe ou qu'un envoi est en cours (le menu ne doit pas se refermer seul). */
+  onLockChange?(locked: boolean): void;
 }
 
 /** Demander une fonctionnalité : texte libre, projet, urgence. */
-export function MissionForm({ projects, createMission, navigate, onDone }: MissionFormProps) {
+export function MissionForm({ projects, createMission, navigate, onDone, onLockChange }: MissionFormProps) {
   const ids = useId();
   const [what, setWhat] = useState("");
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
@@ -33,6 +35,12 @@ export function MissionForm({ projects, createMission, navigate, onDone }: Missi
   const project = projects.find((p) => p.id === projectId)?.id ?? projects[0]?.id ?? "";
   const text = what.trim();
   const valid = text.length >= WHAT_MIN && text.length <= WHAT_MAX && project !== "";
+  const locked = sending || what !== "";
+
+  useEffect(() => {
+    onLockChange?.(locked);
+  }, [locked, onLockChange]);
+  useEffect(() => () => onLockChange?.(false), [onLockChange]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -47,7 +55,10 @@ export function MissionForm({ projects, createMission, navigate, onDone }: Missi
     }
     setSending(false);
     if (err) setError(err);
-    else onDone();
+    else {
+      setWhat("");
+      onDone();
+    }
   };
 
   return (

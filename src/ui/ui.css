@@ -242,10 +242,13 @@ body {
   text-align: center;
   vertical-align: middle;
 }
+/* ancrés à droite de leur bouton, bornés à la fenêtre : jamais de débordement sur écran étroit */
 .hq-ask,
 .hq-missions {
+  left: auto;
+  right: 0;
   width: 340px;
-  max-width: calc(100vw - 40px);
+  max-width: calc(100vw - 24px);
   box-sizing: border-box;
 }
 .hq-ask {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentId } from "@/data/agents";
 import type { ProjectRow } from "@/data/missions";
 import type { RoomId } from "@/data/rooms";
@@ -29,6 +29,8 @@ export interface TopBarProps {
   /** Appelé à l'ouverture d'un menu (ferme la fenêtre d'outil). */
   onMenuOpen?(): void;
   signOutAction(): void | Promise<void>;
+  /** Appelé à l'ouverture de « Missions » ou de « Demander » (relit les projets). */
+  onMissionsOpen?(): void;
   missions: MissionsStore;
   projects: readonly ProjectRow[];
   missionActions: MissionActions;
@@ -43,6 +45,7 @@ export function TopBar({
   onPulseRoom,
   onMenuOpen,
   signOutAction,
+  onMissionsOpen,
   missions,
   projects,
   missionActions,
@@ -54,15 +57,21 @@ export function TopBar({
   const pending = store.me.agentId === "maxime" ? missions.pendingForMe() : 0;
   const [open, setOpen] = useState<MenuId | null>(null);
   const nav = useRef<HTMLElement>(null);
+  /** Brouillon ou envoi en cours dans « Demander » : ni clic extérieur ni Échap ne le referment. */
+  const askLocked = useRef(false);
+  const onAskLock = useCallback((locked: boolean) => {
+    askLocked.current = locked;
+  }, []);
 
   // un clic hors de la barre ou Échap referme le menu
   useEffect(() => {
     if (!open) return;
+    const keep = () => open === "ask" && askLocked.current;
     const onDown = (e: PointerEvent) => {
-      if (nav.current && !nav.current.contains(e.target as Node)) setOpen(null);
+      if (nav.current && !nav.current.contains(e.target as Node) && !keep()) setOpen(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(null);
+      if (e.key === "Escape" && !keep()) setOpen(null);
     };
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
@@ -76,6 +85,7 @@ export function TopBar({
     const next = open === id ? null : id;
     setOpen(next);
     if (next) onMenuOpen?.();
+    if (next === "missions" || next === "ask") onMissionsOpen?.();
   };
   const pick = <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => {
     setOpen(null);
@@ -99,10 +109,16 @@ export function TopBar({
         </div>
       ))}
       <div className={`mb${open === "missions" ? " open" : ""}`}>
-        <button type="button" aria-haspopup="true" aria-expanded={open === "missions"} onClick={() => toggle("missions")}>
+        <button
+          type="button"
+          aria-haspopup="true"
+          aria-expanded={open === "missions"}
+          aria-label={pending > 0 ? `Missions, ${pending} en attente` : undefined}
+          onClick={() => toggle("missions")}
+        >
           Missions ▾
           {pending > 0 && (
-            <b className="hq-pill" title={`${pending} en attente de ta décision`}>
+            <b className="hq-pill" aria-hidden="true">
               {pending}
             </b>
           )}
@@ -127,7 +143,12 @@ export function TopBar({
             projects={projects}
             createMission={missionActions.createMission}
             navigate={navigate}
-            onDone={() => setOpen(null)}
+            onLockChange={onAskLock}
+            onDone={() => {
+              askLocked.current = false;
+              setOpen(null);
+              store.pushEvent({ at: new Date(), kind: "life", text: "📨 Demande envoyée" });
+            }}
           />
         )}
       </div>

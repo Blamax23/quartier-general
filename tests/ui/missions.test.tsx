@@ -178,10 +178,9 @@ describe("Missions UI", () => {
       fireEvent.click(go);
     });
     expect(actions.decideMission).toHaveBeenCalledWith(row.id, true);
-    await act(async () => {
-      fireEvent.click(within(panel).getByRole("button", { name: "Refuser" }));
-    });
-    expect(actions.decideMission).toHaveBeenCalledWith(row.id, false);
+    // décision prise : plus de second clic en attendant l'écho temps réel
+    expect(go).toBeDisabled();
+    expect(within(panel).getByRole("button", { name: "Refuser" })).toBeDisabled();
     cleanupRender();
 
     renderBar(ADRIEN, [mission()]);
@@ -223,6 +222,7 @@ describe("Missions UI", () => {
     const rows = () => [mission(), mission(), mission({ state: "en_cours" })];
     const { container } = renderBar(MAXIME, rows());
     expect(container.querySelector(".hq-pill")).toHaveTextContent("2");
+    expect(screen.getByRole("button", { name: "Missions, 2 en attente" })).toBeInTheDocument();
     cleanupRender();
     const adrien = renderBar(ADRIEN, rows());
     expect(adrien.container.querySelector(".hq-pill")).toBeNull();
@@ -281,22 +281,85 @@ describe("Missions UI", () => {
       cleanupRender();
     }
   });
+
+  it("action buttons stay disabled after success until the state changes", async () => {
+    const row = mission({ state: "echouee", what: "Mission ratée" });
+    const { actions, missions } = renderBar(MAXIME, [row]);
+    const panel = openMission(/Mission ratée/);
+    const retry = within(panel).getByRole("button", { name: "Relancer" });
+    await act(async () => {
+      fireEvent.click(retry);
+    });
+    expect(actions.retryMission).toHaveBeenCalledTimes(1);
+    expect(retry).toBeDisabled();
+    // la relance repart puis échoue à nouveau : le bouton revient
+    act(() => missions.applyMission({ ...row, state: "en_cours", last_activity_at: "2026-11-14T12:00:00Z" }));
+    expect(within(panel).queryByRole("button", { name: "Relancer" })).toBeNull();
+    act(() => missions.applyMission({ ...row, state: "echouee", last_activity_at: "2026-11-14T12:05:00Z" }));
+    expect(within(panel).getByRole("button", { name: "Relancer" })).toBeEnabled();
+  });
+
+  it("a refused decision keeps the buttons enabled", async () => {
+    const { actions } = renderBar(MAXIME, [mission()]);
+    actions.decideMission.mockResolvedValueOnce({ ok: false, error: "Refusé par le serveur." });
+    const panel = openMission();
+    await act(async () => {
+      fireEvent.click(within(panel).getByRole("button", { name: "Go" }));
+    });
+    expect(within(panel).getByRole("alert")).toHaveTextContent("Refusé par le serveur.");
+    expect(within(panel).getByRole("button", { name: "Go" })).toBeEnabled();
+    await act(async () => {
+      fireEvent.click(within(panel).getByRole("button", { name: "Refuser" }));
+    });
+    expect(actions.decideMission).toHaveBeenLastCalledWith(expect.any(String), false);
+    expect(within(panel).getByRole("button", { name: "Go" })).toBeDisabled();
+    expect(within(panel).getByRole("button", { name: "Refuser" })).toBeDisabled();
+  });
+
+  it("a draft survives outside clicks and Escape; success closes and confirms", async () => {
+    const { store } = renderBar(ADRIEN);
+    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
+    const what = screen.getByLabelText("Que veux-tu ?");
+    fireEvent.change(what, { target: { value: "Un mode sombre" } });
+    fireEvent.pointerDown(document.body);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("form", { name: "Demander une fonctionnalité" })).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Envoyer" }));
+    });
+    expect(screen.queryByRole("form", { name: "Demander une fonctionnalité" })).toBeNull();
+    expect(store.feed().map((e) => e.text)).toContain("📨 Demande envoyée");
+    // formulaire vide : Échap le referme comme les autres menus
+    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("form", { name: "Demander une fonctionnalité" })).toBeNull();
+  });
 });
 
 /* ---------- Office : chargement, temps réel, relance de la file ---------- */
 
 function fakeMissionsClient(rows: MissionRow[]) {
   const channel = { on: vi.fn(() => channel), subscribe: vi.fn() };
+  const db = { projects: PROJECTS };
+  const limits: Record<string, number[]> = {};
   const from = vi.fn((table: string) => ({
     select: () => ({
       order: () => ({
-        limit: async () => ({ data: table === "projects" ? PROJECTS : table === "missions" ? rows : [], error: null }),
+        limit: async (n: number) => {
+          (limits[table] ??= []).push(n);
+          return { data: table === "projects" ? db.projects : table === "missions" ? rows : [], error: null };
+        },
       }),
     }),
   }));
   const client = { channel: vi.fn(() => channel), removeChannel: vi.fn(), from } as unknown as MissionsClient;
-  return { client, from, channel };
+  return { client, from, channel, db, limits };
 }
+
+const flush = () =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
 
 function mountOffice(me: OfficeMe, rows: MissionRow[], strict = false) {
   const src = fakeSource();
@@ -341,6 +404,27 @@ describe("Office missions", () => {
     expect(btn.querySelector(".hq-pill")).toHaveTextContent("1");
     fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
     expect(within(screen.getByLabelText("Projet")).getAllByRole("option")).toHaveLength(2);
+  });
+
+  it("reads projects without the missions cap and re-reads them when Missions opens", async () => {
+    const { mc } = mountOffice(MAXIME, [mission({ project_id: "site-studio" })]);
+    await flush();
+    expect(mc.limits.missions).toEqual([50]);
+    expect(mc.limits.projects[0]).toBeGreaterThan(50);
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    await flush();
+    let panel = screen.getByRole("region", { name: "Missions" });
+    fireEvent.click(within(panel).getByRole("button", { name: /classement en direct/ }));
+    expect(within(panel).getByRole("button", { name: "Go" })).toBeDisabled();
+    // un dépôt est relié entre-temps : la prochaine ouverture relit les projets
+    mc.db.projects = PROJECTS.map((p) => (p.id === "site-studio" ? { ...p, repo: "Blamax23/Studio" } : p));
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    await flush();
+    expect(mc.limits.projects).toHaveLength(3);
+    panel = screen.getByRole("region", { name: "Missions" });
+    fireEvent.click(within(panel).getByRole("button", { name: /classement en direct/ }));
+    expect(within(panel).getByRole("button", { name: "Go" })).toBeEnabled();
   });
 });
 

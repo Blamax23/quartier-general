@@ -69,6 +69,8 @@ const DEFAULT_DEPS: OfficeDeps = {
 
 const POP_W = 290;
 const MISSIONS_MAX = 50;
+/** Les projets ne partagent pas la limite des missions : borne large, de simple sécurité. */
+const PROJECTS_MAX = 1000;
 
 function toolEvent(store: OfficeStore, id: ToolId, connected: boolean) {
   const name = TOOL_BY_ID.get(id)?.name ?? id;
@@ -107,6 +109,8 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
   const hoverRef = useRef<AgentId | null>(null);
   const greeted = useRef(false);
   const kicked = useRef(false);
+  /** Montage courant des missions : une lecture de projets d'un montage défait est ignorée. */
+  const missionsLink = useRef<{ client: MissionsClient } | null>(null);
   /** Logos des badges : chargés une seule fois par montage (le mode strict remonte l'effet du moteur). */
   const logosRef = useRef<((id: ToolId) => CanvasImageSource | null) | null>(null);
   const popTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -222,6 +226,23 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
   }, [deps, store]);
 
   /* ---- missions : projets, 50 dernières missions, temps réel, relance de la file ---- */
+  const readProjects = useCallback((link: { client: MissionsClient }) => {
+    Promise.resolve(
+      link.client.from("projects").select("id, name, repo, default_branch").order("name", { ascending: true }).limit(PROJECTS_MAX),
+    ).then(
+      ({ data, error }) => {
+        if (missionsLink.current !== link) return;
+        if (error) console.warn("[QG] projets : lecture impossible", error);
+        else setProjects((data ?? []) as ProjectRow[]);
+      },
+      (e) => console.warn("[QG] projets : lecture impossible", e),
+    );
+  }, []);
+  /** À chaque ouverture de Missions ou Demander : un dépôt relié entre-temps active Go sans recharger. */
+  const refreshProjects = useCallback(() => {
+    if (missionsLink.current) readProjects(missionsLink.current);
+  }, [readProjects]);
+
   useEffect(() => {
     if (!kicked.current) {
       // une seule fois, même si React (mode strict) remonte l'effet
@@ -236,15 +257,13 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
     const client = deps.missionsClient();
     if (!client) return;
     let alive = true;
+    const link = { client };
+    missionsLink.current = link;
     const off = subscribeMissions(client, missions);
+    readProjects(link);
     void (async () => {
-      const [p, m] = await Promise.all([
-        client.from("projects").select("id, name, repo, default_branch").order("name", { ascending: true }).limit(MISSIONS_MAX),
-        client.from("missions").select("*").order("created_at", { ascending: false }).limit(MISSIONS_MAX),
-      ]);
+      const m = await client.from("missions").select("*").order("created_at", { ascending: false }).limit(MISSIONS_MAX);
       if (!alive) return;
-      if (p.error) console.warn("[QG] projets : lecture impossible", p.error);
-      else setProjects((p.data ?? []) as ProjectRow[]);
       if (m.error) console.warn("[QG] missions : lecture impossible", m.error);
       else {
         // ce que le temps réel a déjà apporté pendant la lecture n'est pas perdu
@@ -255,9 +274,10 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
     })().catch((e) => console.warn("[QG] missions : lecture impossible", e));
     return () => {
       alive = false;
+      if (missionsLink.current === link) missionsLink.current = null;
       off();
     };
-  }, [deps, missions]);
+  }, [deps, missions, readProjects]);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -420,6 +440,7 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
           onPulseRoom={pulseRoom}
           onMenuOpen={closeTool}
           signOutAction={deps.actions.signOut}
+          onMissionsOpen={refreshProjects}
           missions={missions}
           projects={projects}
           missionActions={deps.missionActions}

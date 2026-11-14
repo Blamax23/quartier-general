@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { handleActionResult, type ActionResult } from "@/app/actionResult";
 import type { AgentId } from "@/data/agents";
-import { SIZE_LABEL, STATE_LABEL, type MissionRow, type ProjectRow, type Report } from "@/data/missions";
+import { SIZE_LABEL, STATE_LABEL, type MissionRow, type MissionState, type ProjectRow, type Report } from "@/data/missions";
 import type { MissionsStore } from "@/office/missions";
 import type { OfficeMe } from "@/office/store";
 import { AGENT_BY_ID } from "./agentInfo";
@@ -103,9 +103,18 @@ interface MissionCardProps {
 
 function MissionCard({ m, project, projectName, isMaxime, nameOf, actions, navigate, onBack }: MissionCardProps) {
   const [busy, setBusy] = useState(false);
+  /** Action réussie : les boutons restent inactifs jusqu'au prochain changement d'état. */
+  const [done, setDone] = useState(false);
+  const [seenState, setSeenState] = useState<MissionState>(m.state);
+  if (seenState !== m.state) {
+    // ajustement pendant le rendu (motif React « état dérivé d'une prop »)
+    setSeenState(m.state);
+    setDone(false);
+  }
   const [error, setError] = useState<string | null>(null);
+  const locked = busy || done;
   const run = async (call: () => Promise<ActionResult>) => {
-    if (busy) return;
+    if (locked) return;
     setBusy(true);
     setError(null);
     let err: string | null;
@@ -116,6 +125,7 @@ function MissionCard({ m, project, projectName, isMaxime, nameOf, actions, navig
     }
     setBusy(false);
     setError(err);
+    if (!err) setDone(true);
   };
 
   // projet inconnu du client : le serveur tranchera
@@ -203,12 +213,12 @@ function MissionCard({ m, project, projectName, isMaxime, nameOf, actions, navig
           <button
             type="button"
             className={`cbtn${busy ? " busy" : ""}`}
-            disabled={busy || noRepo}
+            disabled={locked || noRepo}
             onClick={() => run(() => actions.decideMission(m.id, true))}
           >
             Go
           </button>
-          <button type="button" className="cbtn ghost" disabled={busy} onClick={() => run(() => actions.decideMission(m.id, false))}>
+          <button type="button" className="cbtn ghost" disabled={locked} onClick={() => run(() => actions.decideMission(m.id, false))}>
             Refuser
           </button>
         </div>
@@ -218,7 +228,7 @@ function MissionCard({ m, project, projectName, isMaxime, nameOf, actions, navig
         <button
           type="button"
           className={`cbtn${busy ? " busy" : ""}`}
-          disabled={busy}
+          disabled={locked}
           onClick={() => run(() => actions.retryMission(m.id))}
         >
           Relancer
