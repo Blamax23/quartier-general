@@ -238,19 +238,22 @@ begin
 end;
 $$;
 
+-- Relance : une mission jamais triée (size nul) repart au tri (mode 'triage', jeton tourné) ;
+-- sinon elle repasse acceptee et la file du dépôt est relancée (mode 'dev').
 create function public.mission_retry(p_id uuid)
-returns table (id uuid, token text)
+returns table (id uuid, token text, mode text)
 language plpgsql volatile security definer set search_path = public, extensions, pg_temp as $$
 #variable_conflict use_column
 declare
   acc public.accounts%rowtype := public._mission_account();
   v_state text;
+  v_size text;
   v_repo text;
 begin
   if acc.agent_id <> 'maxime' then
     raise exception 'Seul Maxime peut relancer.' using errcode = '42501';
   end if;
-  select m.state, p.repo into v_state, v_repo
+  select m.state, m.size, p.repo into v_state, v_size, v_repo
   from public.missions m join public.projects p on p.id = m.project_id
   where m.id = p_id
   for update of m;
@@ -260,6 +263,17 @@ begin
   if v_state <> 'echouee' then
     raise exception 'Seule une mission échouée peut être relancée.' using errcode = 'P0001';
   end if;
+  if v_size is null then
+    update public.missions m
+    set state = 'demandee', started_at = null, finished_at = null, report = null, report_short = null,
+        last_activity_at = now()
+    where m.id = p_id;
+    id := p_id;
+    token := public._mission_new_token(p_id);
+    mode := 'triage';
+    return next;
+    return;
+  end if;
   -- Sans dépôt, une mission acceptee resterait en file pour toujours.
   if v_repo is null then
     raise exception 'Relie d''abord un dépôt à ce projet.' using errcode = 'P0001';
@@ -268,7 +282,7 @@ begin
   set state = 'acceptee', started_at = null, finished_at = null, report = null, report_short = null,
       last_activity_at = now()
   where m.id = p_id;
-  return query select c.id, c.token from public._mission_claim(v_repo) c;
+  return query select c.id, c.token, 'dev'::text from public._mission_claim(v_repo) c;
 end;
 $$;
 

@@ -391,6 +391,8 @@ describe("missions", () => {
     const ok = await clients.maxime.rpc("mission_retry", { p_id: c.id });
     expect(ok.error).toBeNull();
     expect(ok.data).toHaveLength(1);
+    expect(ok.data![0]).toMatchObject({ id: c.id, mode: "dev" });
+    expect(ok.data![0].token).toMatch(/^[0-9a-f]{64}$/);
     const r = await row(c.id);
     expect(r.state).toBe("en_cours");
     expect(r.finished_at).toBeNull();
@@ -406,6 +408,29 @@ describe("missions", () => {
     expect(rd.state).toBe("echouee");
     expect(rd.report_short).toBe("Déclenchement impossible.");
     expect((await clients.adrien.rpc("mission_dispatch_failed", { p_id: d.id })).error?.code).toBe("P0001");
+  });
+
+  it("retry of a never-triaged mission → demandee with a rotated token, one row with mode triage", async () => {
+    const d = await create("adrien", "Jamais triée, relancée", { project: NO_REPO_PROJECT });
+    expect((await clients.adrien.rpc("mission_dispatch_failed", { p_id: d.id })).error).toBeNull();
+    const ok = await clients.maxime.rpc("mission_retry", { p_id: d.id });
+    expect(ok.error).toBeNull();
+    expect(ok.data).toHaveLength(1);
+    const c = ok.data![0] as Claim & { mode: string };
+    expect(c.id).toBe(d.id);
+    expect(c.mode).toBe("triage");
+    expect(c.token).toMatch(/^[0-9a-f]{64}$/);
+    expect(c.token).not.toBe(d.token);
+    const r = await row(d.id);
+    expect(r.state).toBe("demandee");
+    expect(r.size).toBeNull();
+    expect(r.finished_at).toBeNull();
+    expect(r.report_short).toBeNull();
+    // ancien jeton refusé, le nouveau permet le tri
+    expect((await anon.rpc("mission_brief", { p_id: d.id, p_token: d.token })).error?.code).toBe("42501");
+    const t = await triage(c, "petite");
+    expect(t.error).toBeNull();
+    expect((await row(d.id)).state).toBe("en_attente_maxime");
   });
 
   it("sweep: en_cours idle > 60 min → echouee « délai dépassé »; demandee idle > 30 min → en_attente_maxime « tri impossible »", async () => {
