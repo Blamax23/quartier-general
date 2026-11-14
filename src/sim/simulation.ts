@@ -1,5 +1,5 @@
 import { AGENTS, type AgentDef, type AgentId } from '@/data/agents';
-import { FLOWS } from '@/data/flows';
+import { FEATURE_REQUESTS, FLOWS } from '@/data/flows';
 import type { RoomId } from '@/data/rooms';
 import { SPOTS, type Spot } from '@/data/spots';
 import { CAR } from '@/engine/car';
@@ -214,10 +214,8 @@ export function createSimulation(opts: SimulationOptions): Simulation {
 
   /* ---- passages de dossier ---- */
 
-  function handoff() {
-    const ok = FLOWS.filter(([g, r]) => free(A(g)) && free(A(r)));
-    if (!ok.length) return;
-    const [gid, rid, text] = pick(ok);
+  /** Un agent apporte un dossier à un collègue ; `then` est appelé quand le destinataire l'a reçu. */
+  function deliver(gid: AgentId, rid: AgentId, text: string, then?: () => void) {
     const g = A(gid);
     const r = A(rid);
     g.busyUntil = Infinity;
@@ -237,10 +235,57 @@ export function createSimulation(opts: SimulationOptions): Simulation {
           emit('work', `${name(r)} publie le best-of sur YouTube`);
         });
       later(2.2, () => {
-        r.busyUntil = T + rnd(3, 8);
+        r.busyUntil = then ? Infinity : T + rnd(3, 8);
         goHome(g);
+        then?.();
       });
     });
+  }
+
+  function handoff() {
+    const ok = FLOWS.filter(([g, r]) => free(A(g)) && free(A(r)));
+    if (!ok.length) return;
+    const [gid, rid, text] = pick(ok);
+    deliver(gid, rid, text);
+  }
+
+  /* ---- demande de fonctionnalité : Adrien → Maxime → CTO → lead ---- */
+
+  let requestActive = false;
+  /** Lance le passage suivant dès que le destinataire est libre (l'émetteur, lui, attend à son bureau). */
+  function relay(steps: [AgentId, AgentId, string][], i: number) {
+    const [gid, rid, text] = steps[i] ?? [];
+    const g = gid && A(gid);
+    // fin de la chaîne, ou simulation arrêtée : on libère l'agent qui tenait la demande
+    if (!g || !rid || !running) {
+      if (i > 0) A(steps[i - 1][1]).busyUntil = T + rnd(3, 8);
+      requestActive = false;
+      return;
+    }
+    const r = A(rid);
+    if (g.s.state !== 'desk' || !free(r) || locked(g) || atCapacity()) {
+      later(1.5, () => relay(steps, i));
+      return;
+    }
+    deliver(gid, rid, text, () => {
+      // le destinataire prend le temps de lire avant de transmettre
+      later(rnd(2, 4), () => relay(steps, i + 1));
+    });
+  }
+
+  function featureRequest() {
+    if (requestActive || !free(A('adrien')) || !free(A('maxime'))) return false;
+    const [what, lead] = pick(FEATURE_REQUESTS);
+    requestActive = true;
+    relay(
+      [
+        ['adrien', 'maxime', `demande de fonctionnalité : ${what}`],
+        ['maxime', 'victor', `à développer : ${what}`],
+        ['victor', lead, what],
+      ],
+      0,
+    );
+    return true;
   }
 
   /* ---- rallye ---- */
@@ -373,14 +418,15 @@ export function createSimulation(opts: SimulationOptions): Simulation {
     }
   }
 
+  /** L'équipe du rallye garde toujours ses trois places dans le quota de 9 agents en mouvement. */
+  const atCapacity = () => actors.filter((a) => !isCrew(a) && a.s.state !== 'desk').length + crew.length >= MAX_MOVING;
+
   function decide() {
-    const others = actors.filter((a) => !isCrew(a) && a.s.state !== 'desk').length;
-    // l'équipe du rallye garde toujours ses trois places dans le quota
-    if (others + crew.length >= MAX_MOVING) return;
+    if (atCapacity()) return;
     if (random() < 0.5) {
       const idle = actors.filter(free);
       if (idle.length) errand(pick(idle));
-    } else handoff();
+    } else if (random() >= 0.15 || !featureRequest()) handoff();
   }
 
   function step(dt: number) {

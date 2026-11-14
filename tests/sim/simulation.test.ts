@@ -229,4 +229,31 @@ describe('simulation', () => {
     for (let i = 0; i < 400; i++) sim.step(DT);
     expect(got.length).toBe(n);
   });
+
+  it('a feature request from Adrien always goes Adrien → Maxime → Victor → a lead', () => {
+    const r = run(11);
+    r.until(900);
+    const work = r.events.filter((e) => e.kind === 'work').map((e) => e.text);
+    const i = work.findIndex((t) => t.startsWith('Adrien → Maxime : demande de fonctionnalité : '));
+    expect(i, 'at least one request in 15 min').toBeGreaterThanOrEqual(0);
+    const what = work[i].split('demande de fonctionnalité : ')[1];
+    const j = work.findIndex((t, k) => k > i && t === `Maxime → Victor : à développer : ${what}`);
+    expect(j).toBeGreaterThan(i);
+    const k = work.findIndex((t, n) => n > j && t.startsWith('Victor → ') && t.endsWith(`: ${what}`));
+    expect(k).toBeGreaterThan(j);
+    expect(['Léa', 'Noah', 'Jules']).toContain(work[k].slice('Victor → '.length).split(' :')[0]);
+  });
+
+  it('nobody in the video wing hands work straight to the dev wing except to Maxime', () => {
+    const r = run(12);
+    r.until(900);
+    const video = new Set(['Adrien', 'Lucas', 'Tom', 'Enzo', 'Nina', 'Romain', 'Marc', 'Yanis', 'Lou', 'Chloé', 'Sarah']);
+    const dev = new Set(AGENTS.filter((a) => !video.has(a.defaultName)).map((a) => a.defaultName));
+    for (const e of r.events.filter((x) => x.kind === 'work' && x.text.includes(' → '))) {
+      const [from, rest] = e.text.split(' → ');
+      const to = rest.split(' :')[0];
+      if (video.has(from) && dev.has(to)) expect(to, e.text).toBe('Maxime');
+    }
+  });
 });
+

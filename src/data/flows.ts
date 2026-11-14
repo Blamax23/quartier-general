@@ -9,7 +9,7 @@ export const FLOWS: [AgentId, AgentId, string][] = [
   ['yanis', 'chloe', 'best-of prêt pour YouTube'],
   ['lou', 'sarah', '3 passages pour TikTok et Insta'],
   ['adrien', 'romain', 'liste des pilotes à relancer'],
-  ['nina', 'lea', 'un numéro mal lu par l’outil de tri'],
+  ['nina', 'adrien', 'un numéro mal lu par l’outil de tri'],
   ['maxime', 'victor', 'nouvelle mission'],
   ['victor', 'lea', 'refonte de la boutique Rallye'],
   ['victor', 'noah', 'mieux lire les numéros de course'],
@@ -29,4 +29,16 @@ export const FLOWS: [AgentId, AgentId, string][] = [
   ['malo', 'jules', 'crash au niveau 3'],
   ['sacha', 'ana', 'modèle à valider'],
   ['adrien', 'maxime', 'point sur l’outil de tri'],
+];
+
+/**
+ * Demandes de fonctionnalité de l'aile vidéo : Adrien passe toujours par Maxime,
+ * qui confie la demande au CTO, qui la donne au bon lead : [demande, lead].
+ */
+export const FEATURE_REQUESTS: [string, AgentId][] = [
+  ['une page « mes vidéos » pour les pilotes', 'lea'],
+  ['un formulaire de commande plus simple', 'lea'],
+  ['lire les numéros de course de nuit', 'noah'],
+  ['un export vertical pour TikTok', 'noah'],
+  ['un mini-jeu pour la chaîne YouTube', 'jules'],
 ];
