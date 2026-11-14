@@ -2,8 +2,18 @@
 
 import "./ui.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { renameAgent, saveMyLook, setToolConnected, signOut } from "@/app/actions";
+import {
+  createMission,
+  decideMission,
+  kickMissions,
+  renameAgent,
+  retryMission,
+  saveMyLook,
+  setToolConnected,
+  signOut,
+} from "@/app/actions";
 import type { AgentId } from "@/data/agents";
+import type { MissionRow, ProjectRow } from "@/data/missions";
 import type { RoomId } from "@/data/rooms";
 import type { ToolId } from "@/data/tools";
 import { officeViewport } from "@/engine/fit";
@@ -11,13 +21,14 @@ import { createRenderer, type ModeChoice, type Renderer } from "@/engine/rendere
 import { buildWorld } from "@/engine/world";
 import { createClient } from "@/lib/supabase/client";
 import { readCustomizations, subscribeRealtime, type ReadClient, type RealtimeClient, type RowChange } from "@/office/customization";
+import { createMissionsStore, subscribeMissions, type MissionsClient } from "@/office/missions";
 import { createOfficeStore, type OfficeInit, type OfficeStore } from "@/office/store";
 import { createOfficeSource, flashAt, isAtDesk, type AgentState, type Simulation, type SimulationOptions } from "@/sim/source";
 import { AgentPanel } from "./AgentPanel";
 import { TOOL_BY_ID, usersOf } from "./agentInfo";
 import { AvatarEditor } from "./AvatarEditor";
 import { Clock } from "./Clock";
-import { createCommands, type OfficeActions } from "./commands";
+import { createCommands, type MissionActions, type OfficeActions } from "./commands";
 import { Feed } from "./Feed";
 import { useStoreVersion } from "./hooks";
 import { loadLogoBadges } from "./logoBadges";
@@ -35,6 +46,10 @@ export interface OfficeDeps {
   actions: OfficeActions & { signOut(): Promise<void> };
   /** Client temps réel ; s'il sait aussi lire (`from`), l'onglet se remet à jour après une coupure. */
   realtimeClient: () => (RealtimeClient & Partial<ReadClient>) | null;
+  /** Client navigateur des missions : lecture des projets et des missions, temps réel. */
+  missionsClient: () => MissionsClient | null;
+  /** Actions serveur des missions (jamais le déclencheur GitHub directement). */
+  missionActions: MissionActions;
   /** Logos des badges flottants (accesseur passé au renderer). */
   logoImages: () => (id: ToolId) => CanvasImageSource | null;
   navigate: (href: string) => void;
@@ -46,11 +61,14 @@ const DEFAULT_DEPS: OfficeDeps = {
   createSource: createOfficeSource,
   actions: { renameAgent, saveMyLook, setToolConnected, signOut },
   realtimeClient: () => createClient() as unknown as RealtimeClient & ReadClient,
+  missionsClient: () => createClient() as unknown as MissionsClient,
+  missionActions: { createMission, decideMission, retryMission, kickMissions },
   logoImages: loadLogoBadges,
   navigate: (href) => window.location.assign(href),
 };
 
 const POP_W = 290;
+const MISSIONS_MAX = 50;
 
 function toolEvent(store: OfficeStore, id: ToolId, connected: boolean) {
   const name = TOOL_BY_ID.get(id)?.name ?? id;
@@ -62,8 +80,22 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
   const [store] = useState(() => createOfficeStore(init));
   // la simulation est du TypeScript pur : elle peut naître au rendu (agents tous à leur poste)
   const [sim] = useState(() =>
-    deps.createSource({ nameOf: (id) => store.getName(id), shirtOf: (id) => store.getLook(id).shirt }),
+    deps.createSource({
+      nameOf: (id) => store.getName(id),
+      shirtOf: (id) => store.getLook(id).shirt,
+      // les demandes de fonctionnalité viennent désormais des vraies missions
+      fakeFeatureRequests: false,
+    }),
   );
+  const [missions] = useState(() =>
+    createMissionsStore({
+      me: store.me,
+      getName: (id) => store.getName(id),
+      playChain: (steps) => sim.playChain(steps),
+      pushEvent: (e) => store.pushEvent(e),
+    }),
+  );
+  const [projects, setProjects] = useState<readonly ProjectRow[]>([]);
   useStoreVersion(store);
 
   const commands = useMemo(() => createCommands(store, deps.actions, deps.navigate), [store, deps]);
@@ -74,6 +106,7 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
   const rendererRef = useRef<Renderer | null>(null);
   const hoverRef = useRef<AgentId | null>(null);
   const greeted = useRef(false);
+  const kicked = useRef(false);
   /** Logos des badges : chargés une seule fois par montage (le mode strict remonte l'effet du moteur). */
   const logosRef = useRef<((id: ToolId) => CanvasImageSource | null) | null>(null);
   const popTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -187,6 +220,44 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
       { resync },
     );
   }, [deps, store]);
+
+  /* ---- missions : projets, 50 dernières missions, temps réel, relance de la file ---- */
+  useEffect(() => {
+    if (!kicked.current) {
+      // une seule fois, même si React (mode strict) remonte l'effet
+      kicked.current = true;
+      deps.missionActions.kickMissions().then(
+        (r) => {
+          if (!r.ok) console.warn("[QG] missions : relance de la file refusée", r.error);
+        },
+        (e) => console.warn("[QG] missions : relance de la file impossible", e),
+      );
+    }
+    const client = deps.missionsClient();
+    if (!client) return;
+    let alive = true;
+    const off = subscribeMissions(client, missions);
+    void (async () => {
+      const [p, m] = await Promise.all([
+        client.from("projects").select("id, name, repo, default_branch").order("name", { ascending: true }).limit(MISSIONS_MAX),
+        client.from("missions").select("*").order("created_at", { ascending: false }).limit(MISSIONS_MAX),
+      ]);
+      if (!alive) return;
+      if (p.error) console.warn("[QG] projets : lecture impossible", p.error);
+      else setProjects((p.data ?? []) as ProjectRow[]);
+      if (m.error) console.warn("[QG] missions : lecture impossible", m.error);
+      else {
+        // ce que le temps réel a déjà apporté pendant la lecture n'est pas perdu
+        const live = missions.list();
+        missions.load((m.data ?? []) as MissionRow[]);
+        for (const row of live) missions.applyMission(row);
+      }
+    })().catch((e) => console.warn("[QG] missions : lecture impossible", e));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [deps, missions]);
 
   useEffect(() => {
     const wrap = wrapRef.current;
@@ -349,6 +420,10 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
           onPulseRoom={pulseRoom}
           onMenuOpen={closeTool}
           signOutAction={deps.actions.signOut}
+          missions={missions}
+          projects={projects}
+          missionActions={deps.missionActions}
+          navigate={deps.navigate}
         />
         <ToolsBar connected={store.connected} current={tool} onOpen={openTool} />
         <Clock agents={agents} />

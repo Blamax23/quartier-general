@@ -2,14 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { AgentId } from "@/data/agents";
+import type { ProjectRow } from "@/data/missions";
 import type { RoomId } from "@/data/rooms";
+import type { MissionsStore } from "@/office/missions";
 import type { OfficeStore } from "@/office/store";
 import type { AgentState } from "@/sim/source";
+import type { MissionActions } from "./commands";
 import { useStoreVersion } from "./hooks";
 import { JournalMenu, PolesMenu, TeamMenu } from "./Menus";
+import { MissionForm } from "./MissionForm";
+import { MissionsPanel } from "./MissionsPanel";
 import { QgLogo } from "./QgLogo";
 
-type MenuId = "team" | "poles" | "journal";
+type MenuId = "team" | "poles" | "journal" | "missions" | "ask";
 const MENUS: { id: MenuId; label: string }[] = [
   { id: "team", label: "Équipe" },
   { id: "poles", label: "Pôles" },
@@ -24,11 +29,29 @@ export interface TopBarProps {
   /** Appelé à l'ouverture d'un menu (ferme la fenêtre d'outil). */
   onMenuOpen?(): void;
   signOutAction(): void | Promise<void>;
+  missions: MissionsStore;
+  projects: readonly ProjectRow[];
+  missionActions: MissionActions;
+  navigate(href: string): void;
 }
 
-/** Barre de navigation : logo, titre, menus Équipe / Pôles / Journal, compte et déconnexion. */
-export function TopBar({ store, agents, onOpenAgent, onPulseRoom, onMenuOpen, signOutAction }: TopBarProps) {
+/** Barre de navigation : logo, titre, menus Équipe / Pôles / Journal / Missions, Demander, compte et déconnexion. */
+export function TopBar({
+  store,
+  agents,
+  onOpenAgent,
+  onPulseRoom,
+  onMenuOpen,
+  signOutAction,
+  missions,
+  projects,
+  missionActions,
+  navigate,
+}: TopBarProps) {
   useStoreVersion(store);
+  useStoreVersion(missions);
+  // seul Maxime décide : la pastille ne compte que pour lui
+  const pending = store.me.agentId === "maxime" ? missions.pendingForMe() : 0;
   const [open, setOpen] = useState<MenuId | null>(null);
   const nav = useRef<HTMLElement>(null);
 
@@ -75,6 +98,39 @@ export function TopBar({ store, agents, onOpenAgent, onPulseRoom, onMenuOpen, si
           {open === m.id && m.id === "journal" && <JournalMenu events={store.journal()} />}
         </div>
       ))}
+      <div className={`mb${open === "missions" ? " open" : ""}`}>
+        <button type="button" aria-haspopup="true" aria-expanded={open === "missions"} onClick={() => toggle("missions")}>
+          Missions ▾
+          {pending > 0 && (
+            <b className="hq-pill" title={`${pending} en attente de ta décision`}>
+              {pending}
+            </b>
+          )}
+        </button>
+        {open === "missions" && (
+          <MissionsPanel
+            missions={missions}
+            me={store.me}
+            getName={(id) => store.getName(id)}
+            projects={projects}
+            actions={missionActions}
+            navigate={navigate}
+          />
+        )}
+      </div>
+      <div className={`mb${open === "ask" ? " open" : ""}`}>
+        <button type="button" className="ask" aria-haspopup="true" aria-expanded={open === "ask"} onClick={() => toggle("ask")}>
+          ✚ Demander
+        </button>
+        {open === "ask" && (
+          <MissionForm
+            projects={projects}
+            createMission={missionActions.createMission}
+            navigate={navigate}
+            onDone={() => setOpen(null)}
+          />
+        )}
+      </div>
       <form className="hq-account" action={signOutAction}>
         <span className="who">{store.me.firstName}</span>
         <button type="submit">Se déconnecter</button>

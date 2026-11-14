@@ -11,6 +11,10 @@ vi.mock("@/app/actions", () => ({
   renameAgent: vi.fn(async () => ({ ok: true })),
   saveMyLook: vi.fn(async () => ({ ok: true })),
   setToolConnected: vi.fn(async () => ({ ok: true })),
+  createMission: vi.fn(async () => ({ ok: true })),
+  decideMission: vi.fn(async () => ({ ok: true })),
+  retryMission: vi.fn(async () => ({ ok: true })),
+  kickMissions: vi.fn(async () => ({ ok: true })),
   signOut: vi.fn(async () => undefined),
 }));
 
@@ -48,6 +52,7 @@ function mount(extra: Partial<OfficeDeps> = {}, hit: AgentId | null = null, stri
     buildWorld: vi.fn(() => fakeWorld()),
     createSource: vi.fn(() => src),
     realtimeClient: () => null,
+    missionsClient: () => null,
     logoImages: () => () => null,
     navigate: vi.fn(),
     actions,

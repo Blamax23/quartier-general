@@ -69,3 +69,11 @@ export interface MissionEventRow {
   agent_id: string;
   text: string;
 }
+
+/** Projet sur lequel une mission peut porter (`repo` nul : pas encore de dépôt relié). */
+export interface ProjectRow {
+  id: string;
+  name: string;
+  repo: string | null;
+  default_branch: string;
+}

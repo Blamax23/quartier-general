@@ -12,6 +12,14 @@ export interface OfficeActions {
   setToolConnected(toolId: string, connected: boolean): Promise<ActionResult>;
 }
 
+/** Actions serveur des missions (injectables en test ; jamais le déclencheur GitHub directement). */
+export interface MissionActions {
+  createMission(projectId: string, what: string, urgent: boolean): Promise<ActionResult>;
+  decideMission(id: string, go: boolean): Promise<ActionResult>;
+  retryMission(id: string): Promise<ActionResult>;
+  kickMissions(): Promise<ActionResult>;
+}
+
 /** Chaque commande renvoie null en cas de succès, sinon le message d'erreur à afficher. */
 export interface OfficeCommands {
   rename(id: AgentId, name: string): Promise<string | null>;
