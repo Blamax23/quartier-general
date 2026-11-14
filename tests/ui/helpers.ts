@@ -28,6 +28,7 @@ export function fakeSource(states: AgentState[] = deskStates()) {
     start: vi.fn(),
     stop: vi.fn(),
     step: vi.fn(),
+    playChain: vi.fn(),
     time: () => 0,
     agents: () => states,
     world: () => ({ cafe: false, micro: false, print: false, frigo: false, wc: false, away: false, car: { dx: 0, state: "parked" } }),
