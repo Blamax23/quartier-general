@@ -29,16 +29,16 @@ create table public.missions (
   ),
   size text check (size is null or size in ('correction', 'petite', 'grosse')),
   lead text check (lead is null or lead in ('lea', 'noah', 'jules')),
-  triage_reason text,
-  cahier text,
+  triage_reason text check (triage_reason is null or char_length(triage_reason) <= 500),
+  cahier text check (cahier is null or char_length(cahier) <= 4000),
   decided_by uuid references auth.users (id) on delete set null,
   decided_at timestamptz,
   started_at timestamptz,
   finished_at timestamptz,
   pr_number int,
-  pr_url text,
-  preview_url text,
-  report jsonb,
+  pr_url text check (pr_url is null or pr_url ~ '^https://github\.com/'),
+  preview_url text check (preview_url is null or preview_url ~ '^https://'),
+  report jsonb check (report is null or char_length(report::text) <= 20000),
   report_short text check (report_short is null or char_length(report_short) <= 280),
   last_activity_at timestamptz not null default now()
 );
@@ -148,7 +148,9 @@ begin
   where p.repo = p_repo and m.state = 'acceptee'
   order by m.urgent desc, m.created_at asc, m.id asc
   limit 1
-  for update of m skip locked;
+  -- Pas de « skip locked » : le verrou consultatif sérialise déjà les preneurs, et sauter une ligne
+  -- verrouillée pourrait faire passer une mission moins urgente avant la plus urgente.
+  for update of m;
   if v_id is null then
     return;
   end if;
@@ -185,6 +187,9 @@ declare
 begin
   if not exists (select 1 from public.projects p where p.id = p_project) then
     raise exception 'Projet inconnu.' using errcode = 'P0001';
+  end if;
+  if p_what is null or char_length(btrim(p_what)) not between 3 and 2000 then
+    raise exception 'La demande doit faire entre 3 et 2000 caractères.' using errcode = 'P0001';
   end if;
   insert into public.missions (created_by, author_agent, project_id, what, urgent)
   values (acc.user_id, acc.agent_id, p_project, btrim(p_what), coalesce(p_urgent, false))
@@ -274,6 +279,7 @@ begin
     return next;
     return;
   end if;
+  -- Les champs de PR (pr_number, pr_url, preview_url) sont gardés exprès : la relance peut réutiliser la PR.
   -- Sans dépôt, une mission acceptee resterait en file pour toujours.
   if v_repo is null then
     raise exception 'Relie d''abord un dépôt à ce projet.' using errcode = 'P0001';
@@ -353,8 +359,20 @@ $$;
 
 create function public.mission_event(p_id uuid, p_token text, p_agent text, p_text text) returns void
 language plpgsql volatile security definer set search_path = public, extensions, pg_temp as $$
+declare
+  v_state text;
 begin
   perform public._mission_check(p_id, p_token);
+  select m.state into v_state from public.missions m where m.id = p_id;
+  if v_state not in ('demandee', 'en_cours') then
+    raise exception 'Cette mission n''accepte plus d''événements.' using errcode = 'P0001';
+  end if;
+  if p_agent is null or not exists (select 1 from public.agent_overrides o where o.agent_id = p_agent) then
+    raise exception 'Agent inconnu.' using errcode = 'P0001';
+  end if;
+  if p_text is null or char_length(p_text) not between 1 and 200 then
+    raise exception 'Le texte de l''événement doit faire entre 1 et 200 caractères.' using errcode = 'P0001';
+  end if;
   insert into public.mission_events (mission_id, agent_id, text) values (p_id, p_agent, p_text);
   update public.missions m set last_activity_at = now() where m.id = p_id;
 end;
@@ -382,6 +400,12 @@ begin
   end if;
   if p_lead is null or p_lead not in ('lea', 'noah', 'jules') then
     raise exception 'Lead inconnu.' using errcode = 'P0001';
+  end if;
+  if char_length(p_reason) > 500 then
+    raise exception 'La raison du tri dépasse 500 caractères.' using errcode = 'P0001';
+  end if;
+  if char_length(p_cahier) > 4000 then
+    raise exception 'Le cahier des charges dépasse 4000 caractères.' using errcode = 'P0001';
   end if;
   update public.missions m
   set size = p_size, lead = p_lead, triage_reason = p_reason, cahier = p_cahier,
@@ -411,6 +435,15 @@ begin
   for update of m;
   if v_state <> 'en_cours' then
     raise exception 'Cette mission n''est pas en cours.' using errcode = 'P0001';
+  end if;
+  if p_pr_url is not null and p_pr_url !~ '^https://github\.com/' then
+    raise exception 'Le lien de la PR doit commencer par https://github.com/.' using errcode = 'P0001';
+  end if;
+  if p_preview_url is not null and p_preview_url !~ '^https://' then
+    raise exception 'Le lien d''aperçu doit commencer par https://.' using errcode = 'P0001';
+  end if;
+  if char_length(p_report::text) > 20000 then
+    raise exception 'Le compte rendu dépasse 20000 caractères.' using errcode = 'P0001';
   end if;
   update public.missions m
   set state = case when coalesce(p_ok, false) then 'terminee' else 'echouee' end,

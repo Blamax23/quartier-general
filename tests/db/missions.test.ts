@@ -153,13 +153,18 @@ describe("missions", () => {
 
   it("rejects what shorter than 3 or longer than 2000 characters", async () => {
     const short = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: "ab", p_urgent: false });
-    expect(short.error).not.toBeNull();
+    expect(short.error?.code).toBe("P0001");
+    // 3 caractères après suppression des espaces
+    const padded = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: "   ab   ", p_urgent: false });
+    expect(padded.error?.code).toBe("P0001");
+    const nul = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: null, p_urgent: false });
+    expect(nul.error?.code).toBe("P0001");
     const long = await clients.adrien.rpc("mission_create", {
       p_project: REPO_PROJECT,
       p_what: `${TAG} ${"x".repeat(2000)}`,
       p_urgent: false,
     });
-    expect(long.error).not.toBeNull();
+    expect(long.error?.code).toBe("P0001");
     const ok = await clients.adrien.rpc("mission_create", {
       p_project: REPO_PROJECT,
       p_what: `${TAG}${"x".repeat(2000 - TAG.length)}`,
@@ -228,7 +233,7 @@ describe("missions", () => {
     const evs = await clients.adrien.from("mission_events").select("agent_id, text").eq("mission_id", m.id);
     expect(evs.data).toEqual([{ agent_id: "maxime", text: "lit la demande" }]);
     const tooLong = await anon.rpc("mission_event", { p_id: m.id, p_token: m.token, p_agent: "maxime", p_text: "x".repeat(201) });
-    expect(tooLong.error).not.toBeNull();
+    expect(tooLong.error?.code).toBe("P0001");
   });
 
   it("triage petite on a repo project → acceptee then claimed: returns a new token, state en_cours", async () => {
@@ -455,6 +460,66 @@ describe("missions", () => {
     expect(b.size).toBe("grosse");
     expect(b.triage_reason).toBe("tri impossible");
     expect((await row(fresh.id)).state).toBe("demandee");
+  });
+
+  it("event: only on demandee or en_cours, known agent, text 1..200 (P0001)", async () => {
+    const m = await create("adrien", "Événements");
+    const ev = (p: { token?: string; agent?: string | null; text?: string | null }) =>
+      anon.rpc("mission_event", {
+        p_id: m.id,
+        p_token: p.token ?? m.token,
+        p_agent: "agent" in p ? p.agent : "maxime",
+        p_text: "text" in p ? p.text : "lit",
+      });
+    expect((await ev({ agent: "pirate" })).error?.code).toBe("P0001");
+    expect((await ev({ agent: null })).error?.code).toBe("P0001");
+    expect((await ev({ text: "" })).error?.code).toBe("P0001");
+    expect((await ev({ text: null })).error?.code).toBe("P0001");
+    expect((await ev({ text: "x".repeat(200) })).error).toBeNull();
+    // en_cours : accepté
+    const c = (await triage(m, "petite")).data![0] as Claim;
+    expect((await ev({ token: c.token, agent: "lea", text: "lit le code" })).error).toBeNull();
+    // terminee : refusé
+    expect((await finish(c, true)).error).toBeNull();
+    expect((await ev({ token: c.token, agent: "lea", text: "trop tard" })).error?.code).toBe("P0001");
+    // en_attente_maxime : refusé
+    const g = await create("adrien", "Grosse, événement");
+    expect((await triage(g, "grosse")).error).toBeNull();
+    const evg = await anon.rpc("mission_event", { p_id: g.id, p_token: g.token, p_agent: "maxime", p_text: "attend" });
+    expect(evg.error?.code).toBe("P0001");
+    const n = await admin.from("mission_events").select("id", { count: "exact", head: true }).in("mission_id", [m.id, g.id]);
+    expect(n.count).toBe(2);
+  });
+
+  it("runner bounds: reason ≤ 500, cahier ≤ 4000, report ≤ 20000, pr_url github, preview_url https (P0001)", async () => {
+    const m = await create("adrien", "Bornes");
+    const tri = (reason: string, cahier: string) =>
+      anon.rpc("mission_triage", { p_id: m.id, p_token: m.token, p_size: "petite", p_lead: "lea", p_reason: reason, p_cahier: cahier });
+    expect((await tri("x".repeat(501), "ok")).error?.code).toBe("P0001");
+    expect((await tri("ok", "x".repeat(4001))).error?.code).toBe("P0001");
+    expect((await row(m.id)).state).toBe("demandee");
+    const t = await tri("x".repeat(500), "x".repeat(4000));
+    expect(t.error).toBeNull();
+    const c = t.data![0] as Claim;
+    const fin = (o: { report?: unknown; pr?: string | null; preview?: string | null }) =>
+      anon.rpc("mission_finish", {
+        p_id: c.id,
+        p_token: c.token,
+        p_ok: true,
+        p_report: o.report ?? { summary: "Fait.", files: [], to_verify: [], duration_s: 1 },
+        p_short: "Terminée.",
+        p_pr_number: 3,
+        p_pr_url: o.pr === undefined ? "https://github.com/Blamax23/ARWebsite/pull/3" : o.pr,
+        p_preview_url: o.preview === undefined ? "https://ar-website-git-lea.vercel.app" : o.preview,
+      });
+    expect((await fin({ pr: "https://evil.example/Blamax23/ARWebsite/pull/3" })).error?.code).toBe("P0001");
+    expect((await fin({ pr: "http://github.com/x" })).error?.code).toBe("P0001");
+    expect((await fin({ preview: "javascript:alert(1)" })).error?.code).toBe("P0001");
+    expect((await fin({ report: { summary: "x".repeat(20001) } })).error?.code).toBe("P0001");
+    expect((await row(c.id)).state).toBe("en_cours");
+    const ok = await fin({ pr: null, preview: null });
+    expect(ok.error).toBeNull();
+    expect((await row(c.id)).state).toBe("terminee");
   });
 
   it("cron job qg-missions-sweep exists with schedule */15 * * * *", () => {
