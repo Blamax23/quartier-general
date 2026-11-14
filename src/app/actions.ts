@@ -3,7 +3,10 @@
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import type { ActionResult } from './actionResult';
-import { renameAgentCore, saveMyLookCore, setToolConnectedCore } from './actionsCore';
+import { createDispatch } from '@/lib/github/dispatch';
+import {
+  createMissionCore, decideMissionCore, kickMissionsCore, renameAgentCore, retryMissionCore, saveMyLookCore, setToolConnectedCore,
+} from './actionsCore';
 
 export async function renameAgent(agentId: string, name: string): Promise<ActionResult> {
   return renameAgentCore(await createClient(), agentId, name);
@@ -15,6 +18,22 @@ export async function saveMyLook(look: unknown): Promise<ActionResult> {
 
 export async function setToolConnected(toolId: string, connected: boolean): Promise<ActionResult> {
   return setToolConnectedCore(await createClient(), toolId, connected);
+}
+
+export async function createMission(projectId: string, what: string, urgent: boolean): Promise<ActionResult> {
+  return createMissionCore(await createClient(), createDispatch(), projectId, what, urgent);
+}
+
+export async function decideMission(id: string, go: boolean): Promise<ActionResult> {
+  return decideMissionCore(await createClient(), createDispatch(), id, go);
+}
+
+export async function retryMission(id: string): Promise<ActionResult> {
+  return retryMissionCore(await createClient(), createDispatch(), id);
+}
+
+export async function kickMissions(): Promise<ActionResult> {
+  return kickMissionsCore(await createClient(), createDispatch());
 }
 
 export async function signOut(): Promise<void> {
