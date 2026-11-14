@@ -78,8 +78,8 @@ export async function setToolConnectedCore(db: SupabaseClient, toolId: string, c
 
 const NOT_STARTED = "La demande est enregistrée mais le robot n'a pas pu démarrer.";
 
-function mapMissionError(err: { code?: string; message?: string }): ActionResult {
-  if (err.code === '42501') return { ok: false, status: 403, error: 'Seul Maxime peut décider.' };
+function mapMissionError(err: { code?: string; message?: string }, forbidden: string): ActionResult {
+  if (err.code === '42501') return { ok: false, status: 403, error: forbidden };
   if (err.code === 'P0001' && err.message) return { ok: false, error: err.message };
   return mapDbError(err);
 }
@@ -113,8 +113,9 @@ export async function createMissionCore(
   if (!(projects ?? []).some((p) => p.id === projectId)) return { ok: false, error: 'Projet inconnu.' };
 
   const { data, error } = await db.rpc('mission_create', { p_project: projectId, p_what: text, p_urgent: urgent });
-  if (error) return mapMissionError(error);
-  return dispatchAll(db, dispatch, (data ?? []) as Claimed[], 'triage');
+  if (error) return mapMissionError(error, 'Compte inconnu, reconnecte-toi.');
+  if (!data || data.length === 0) return { ok: false, error: "Enregistrement impossible, réessaie dans un instant." };
+  return dispatchAll(db, dispatch, data as Claimed[], 'triage');
 }
 
 export async function decideMissionCore(db: SupabaseClient, dispatch: Dispatch, id: string, go: boolean): Promise<ActionResult> {
@@ -122,7 +123,7 @@ export async function decideMissionCore(db: SupabaseClient, dispatch: Dispatch, 
   if (!uid) return EXPIRED;
   if (typeof id !== 'string' || typeof go !== 'boolean') return { ok: false, error: 'Requête invalide.' };
   const { data, error } = await db.rpc('mission_decide', { p_id: id, p_go: go });
-  if (error) return mapMissionError(error);
+  if (error) return mapMissionError(error, 'Seul Maxime peut décider.');
   return dispatchAll(db, dispatch, (data ?? []) as Claimed[], 'dev');
 }
 
@@ -131,7 +132,7 @@ export async function retryMissionCore(db: SupabaseClient, dispatch: Dispatch, i
   if (!uid) return EXPIRED;
   if (typeof id !== 'string') return { ok: false, error: 'Requête invalide.' };
   const { data, error } = await db.rpc('mission_retry', { p_id: id });
-  if (error) return mapMissionError(error);
+  if (error) return mapMissionError(error, 'Seul Maxime peut relancer.');
   return dispatchAll(db, dispatch, (data ?? []) as Claimed[]);
 }
 
@@ -139,6 +140,6 @@ export async function kickMissionsCore(db: SupabaseClient, dispatch: Dispatch): 
   const uid = await currentUserId(db);
   if (!uid) return EXPIRED;
   const { data, error } = await db.rpc('mission_kick');
-  if (error) return mapMissionError(error);
+  if (error) return mapMissionError(error, 'Compte inconnu, reconnecte-toi.');
   return dispatchAll(db, dispatch, (data ?? []) as Claimed[], 'dev');
 }

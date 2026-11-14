@@ -85,6 +85,20 @@ describe("retryMissionCore", () => {
   });
 });
 
+describe("42501 messages per action", () => {
+  it("retry says « Seul Maxime peut relancer. »", async () => {
+    expect(await retryMissionCore(fake({ rpc: { mission_retry: fail("42501", "x") } }).db, async () => true, "m"))
+      .toEqual({ ok: false, status: 403, error: "Seul Maxime peut relancer." });
+  });
+  it("create says « Compte inconnu, reconnecte-toi. » and errors on zero rows", async () => {
+    expect(await createMissionCore(fake({ rpc: { mission_create: fail("42501", "x") } }).db, async () => true, "p1", "une demande", false))
+      .toEqual({ ok: false, status: 403, error: "Compte inconnu, reconnecte-toi." });
+    const d = vi.fn(async () => true);
+    expect((await createMissionCore(fake({ rpc: { mission_create: ok([]) } }).db, d, "p1", "une demande", false)).ok).toBe(false);
+    expect(d).not.toHaveBeenCalled();
+  });
+});
+
 describe("kickMissionsCore", () => {
   it("dispatches every claimed mission in dev; failures flagged individually", async () => {
     const f = fake({ rpc: { mission_kick: ok([{ id: "a", token: "ta" }, { id: "b", token: "tb" }]) } });
