@@ -1,0 +1,344 @@
+// Bibliothèque du runner QG : Node 22, aucune dépendance npm.
+// Toutes les E/S passent par des dépendances injectables (fetchFn, fs, execFile) pour les tests.
+// Les bornes de la base (0002_missions.sql) et de reportSchema (src/data/missions.ts) sont
+// appliquées ici : un appel refusé laisserait la mission bloquée « en_cours ».
+
+export const SIZES = ['correction', 'petite', 'grosse'];
+export const LEADS = ['lea', 'noah', 'jules'];
+
+export const LIMITS = {
+  event: 200,
+  reason: 500,
+  cahier: 4000,
+  short: 280,
+  reportText: 20000,
+  summary: 2000,
+  files: 100,
+  file: 300,
+  toVerify: 50,
+  toVerifyItem: 500,
+  failure: 2000,
+  slug: 40,
+};
+
+const TRIAGE_FALLBACK = { size: 'grosse', lead: 'lea', reason: 'tri impossible', cahier: '' };
+const MISSING_REPORT = 'compte rendu absent';
+
+/** Retire les caractères NUL (refusés par Postgres en text comme en jsonb). */
+function clean(value) {
+  return String(value).replace(/\u0000/g, '');
+}
+
+/** Coupe à `max` unités UTF-16 avec « … », sans couper une paire de substitution. */
+export function truncate(value, max) {
+  const text = clean(value);
+  if (text.length <= max) return text;
+  let cut = text.slice(0, max - 1);
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  return `${cut}…`;
+}
+
+/** Appel RPC Supabase (REST) ; lève le message Postgres si statut ≥ 400. */
+export async function rpc(env, fn, args, fetchFn = fetch) {
+  const base = String(env.SUPABASE_URL ?? '').replace(/\/+$/, '');
+  const key = String(env.SUPABASE_ANON_KEY ?? '');
+  const res = await fetchFn(`${base}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: {
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(args),
+  });
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (res.status >= 400) {
+    const message = data && typeof data.message === 'string' ? data.message : `HTTP ${res.status}`;
+    throw Object.assign(new Error(`${fn} : ${message}`), { status: res.status, code: data?.code });
+  }
+  return data;
+}
+
+/** Tous les objets JSON équilibrés du texte, dans l'ordre (chaînes et échappements respectés). */
+function* jsonObjects(text) {
+  for (let start = text.indexOf('{'); start !== -1; start = text.indexOf('{', start + 1)) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+      } else if (ch === '"') inString = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) {
+        try {
+          const value = JSON.parse(text.slice(start, i + 1));
+          if (value && typeof value === 'object' && !Array.isArray(value)) yield value;
+        } catch {
+          // pas du JSON : on essaie l'accolade suivante
+        }
+        break;
+      }
+    }
+  }
+}
+
+/** Tri de Maxime : premier objet JSON du texte ; sinon repli « grosse / tri impossible ». */
+export function parseTriage(text) {
+  if (typeof text !== 'string') return { ...TRIAGE_FALLBACK };
+  for (const obj of jsonObjects(text)) {
+    if (!SIZES.includes(obj.size) || !LEADS.includes(obj.lead)) return { ...TRIAGE_FALLBACK };
+    return {
+      size: obj.size,
+      lead: obj.lead,
+      reason: typeof obj.reason === 'string' ? truncate(obj.reason, LIMITS.reason) : '',
+      cahier: typeof obj.cahier === 'string' ? truncate(obj.cahier, LIMITS.cahier) : '',
+    };
+  }
+  return { ...TRIAGE_FALLBACK };
+}
+
+/** Branche de travail : `${lead}/${slug}-${id6}`, slug ASCII minuscule ≤ 40 caractères. */
+export function branchName(lead, what, missionId) {
+  const slug =
+    String(what)
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, LIMITS.slug)
+      .replace(/-+$/, '') || 'mission';
+  return `${lead}/${slug}-${String(missionId).slice(0, 6)}`;
+}
+
+/** Longueur de `jsonb::text` (séparateurs « , » et « : » de Postgres). */
+export function pgJsonLength(value) {
+  const text = (v) => {
+    if (Array.isArray(v)) return `[${v.map(text).join(', ')}]`;
+    if (v && typeof v === 'object') {
+      return `{${Object.entries(v)
+        .filter(([, x]) => x !== undefined)
+        .map(([k, x]) => `${JSON.stringify(k)}: ${text(x)}`)
+        .join(', ')}}`;
+    }
+    return JSON.stringify(v);
+  };
+  return text(value).length;
+}
+
+function stringList(value, maxItems, maxLength) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((x) => typeof x === 'string')
+    .slice(0, maxItems)
+    .map((x) => truncate(x, maxLength));
+}
+
+/** Rétrécit le compte rendu jusqu'à tenir dans la borne jsonb de la base. */
+function fitReport(report) {
+  while (pgJsonLength(report) > LIMITS.reportText) {
+    if (report.files.length > 0 && report.files.length >= report.to_verify.length) report.files.pop();
+    else if (report.to_verify.length > 0) report.to_verify.pop();
+    else if (report.failure && report.failure.length > 1) report.failure = truncate(report.failure, Math.floor(report.failure.length / 2));
+    else report.summary = truncate(report.summary, Math.floor(report.summary.length / 2));
+  }
+  return report;
+}
+
+/** Lit le report.json écrit par Claude, le complète (duration_s) et le borne à reportSchema. */
+export function readReport(path, startedAt, fs, now = Date.now) {
+  const duration_s = Math.max(0, Math.round((now() - startedAt) / 1000)) || 0;
+  let raw = null;
+  try {
+    raw = JSON.parse(String(fs.readFileSync(path, 'utf8')));
+  } catch {
+    raw = null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      report: { summary: MISSING_REPORT, files: [], to_verify: [], failure: MISSING_REPORT, duration_s },
+      short: MISSING_REPORT,
+    };
+  }
+  const report = {
+    summary: typeof raw.summary === 'string' ? truncate(raw.summary, LIMITS.summary) : '',
+    files: stringList(raw.files, LIMITS.files, LIMITS.file),
+    to_verify: stringList(raw.to_verify, LIMITS.toVerify, LIMITS.toVerifyItem),
+    duration_s,
+  };
+  if (typeof raw.failure === 'string' && raw.failure.trim()) report.failure = truncate(raw.failure, LIMITS.failure);
+  fitReport(report);
+  const shortSource =
+    typeof raw.short === 'string' && raw.short.trim() ? raw.short : report.summary || report.failure || '';
+  return { report, short: truncate(shortSource.trim(), LIMITS.short) };
+}
+
+/** Paramètres de mission_finish, bornés aux contraintes de la base. */
+export function finishArgs(id, token, { ok, prNumber, prUrl, previewUrl, report, short }) {
+  const n = Number.parseInt(String(prNumber ?? ''), 10);
+  const url = (value, pattern) => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return pattern.test(text) && !/\s/.test(text) ? clean(text) : null;
+  };
+  return {
+    p_id: id,
+    p_token: token,
+    p_ok: ok === true,
+    p_report: report,
+    p_short: truncate(short ?? '', LIMITS.short),
+    p_pr_number: Number.isSafeInteger(n) && n > 0 && n <= 2147483647 && /^\d+$/.test(String(prNumber).trim()) ? n : null,
+    p_pr_url: url(prUrl, /^https:\/\/github\.com\//),
+    p_preview_url: url(previewUrl, /^https:\/\//),
+  };
+}
+
+/** Paramètres de mission_event : texte de 1 à 200 caractères. */
+export function eventArgs(id, token, agent, text) {
+  const t = truncate(String(text ?? '').trim(), LIMITS.event);
+  return { p_id: id, p_token: token, p_agent: String(agent ?? ''), p_text: t || '…' };
+}
+
+// ——— CLI (qg.mjs) ———
+
+const BRIEF_FILE = 'brief.json';
+const NEXT_FILE = 'next.json';
+
+function oneLine(value) {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ');
+}
+
+function readJson(fs, path) {
+  try {
+    const text = String(fs.readFileSync(path, 'utf8')).trim();
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+function firstRow(rows) {
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  return row && typeof row.id === 'string' && typeof row.token === 'string' ? { id: row.id, token: row.token } : null;
+}
+
+function mission(env) {
+  const id = env.MISSION_ID;
+  const token = env.MISSION_TOKEN;
+  if (!id || !token || !env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+    throw new Error('MISSION_ID, MISSION_TOKEN, SUPABASE_URL et SUPABASE_ANON_KEY sont requis.');
+  }
+  return { id, token };
+}
+
+const commands = {
+  async brief(_args, d) {
+    const { id, token } = mission(d.env);
+    const brief = await rpc(d.env, 'mission_brief', { p_id: id, p_token: token }, d.fetchFn);
+    if (!brief || typeof brief !== 'object') throw new Error('mission_brief : réponse vide.');
+    d.fs.writeFileSync(BRIEF_FILE, `${JSON.stringify({ ...brief, started_at: d.now() }, null, 2)}\n`);
+    const lead = LEADS.includes(brief.lead) ? brief.lead : '';
+    const outputs = {
+      repo: brief.project?.repo ?? '',
+      default_branch: brief.project?.default_branch ?? '',
+      lead,
+      branch: lead ? branchName(lead, brief.what ?? '', id) : '',
+    };
+    const lines = Object.entries(outputs)
+      .map(([k, v]) => `${k}=${oneLine(v)}\n`)
+      .join('');
+    if (d.env.GITHUB_OUTPUT) d.fs.appendFileSync(d.env.GITHUB_OUTPUT, lines);
+    else d.log(lines.trimEnd());
+    return 0;
+  },
+
+  async event([agent, text], d) {
+    const { id, token } = mission(d.env);
+    try {
+      await rpc(d.env, 'mission_event', eventArgs(id, token, agent, text), d.fetchFn);
+    } catch (err) {
+      // Un événement est décoratif : il ne doit jamais faire échouer le travail.
+      d.log(`::warning::${oneLine(err instanceof Error ? err.message : err)}`);
+    }
+    return 0;
+  },
+
+  async triage([file], d) {
+    const { id, token } = mission(d.env);
+    let text = '';
+    try {
+      text = file ? String(d.fs.readFileSync(file, 'utf8')) : '';
+    } catch {
+      text = '';
+    }
+    const t = parseTriage(text);
+    const rows = await rpc(
+      d.env,
+      'mission_triage',
+      { p_id: id, p_token: token, p_size: t.size, p_lead: t.lead, p_reason: t.reason, p_cahier: t.cahier },
+      d.fetchFn,
+    );
+    d.fs.writeFileSync(NEXT_FILE, JSON.stringify(firstRow(rows)));
+    return 0;
+  },
+
+  async finish([status, prNumber, prUrl, previewUrl], d) {
+    const { id, token } = mission(d.env);
+    const started = Number(readJson(d.fs, BRIEF_FILE)?.started_at);
+    const startedAt = Number.isFinite(started) ? started : d.now();
+    const { report, short } = readReport(d.env.MISSION_REPORT || 'report.json', startedAt, d.fs, d.now);
+    const args = finishArgs(id, token, { ok: status === 'ok', prNumber, prUrl, previewUrl, report, short });
+    const rows = await rpc(d.env, 'mission_finish', args, d.fetchFn);
+    d.fs.writeFileSync(NEXT_FILE, JSON.stringify(firstRow(rows)));
+    return 0;
+  },
+
+  async next(_args, d) {
+    const row = firstRow(readJson(d.fs, NEXT_FILE));
+    if (!row) return 0;
+    d.log(`::add-mask::${row.token}`);
+    const repo = d.env.GITHUB_REPOSITORY ? ['--repo', d.env.GITHUB_REPOSITORY] : [];
+    await d.execFile('gh', [
+      'workflow',
+      'run',
+      'mission.yml',
+      ...repo,
+      '-f',
+      `mission_id=${row.id}`,
+      '-f',
+      `token=${row.token}`,
+      '-f',
+      'mode=dev',
+    ]);
+    return 0;
+  },
+};
+
+/** Point d'entrée de qg.mjs ; renvoie le code de sortie. */
+export async function run(argv, d) {
+  if (d.env.MISSION_TOKEN) d.log(`::add-mask::${d.env.MISSION_TOKEN}`);
+  const [name, ...args] = argv;
+  const command = Object.hasOwn(commands, name ?? '') ? commands[name] : null;
+  if (!command) {
+    d.log('::error::usage : qg.mjs brief | event <agent> <texte> | triage <fichier> | finish <ok|fail> [pr] [url] [aperçu] | next');
+    return 2;
+  }
+  try {
+    return await command(args, d);
+  } catch (err) {
+    d.log(`::error::${oneLine(err instanceof Error ? err.message : err)}`);
+    return 1;
+  }
+}
