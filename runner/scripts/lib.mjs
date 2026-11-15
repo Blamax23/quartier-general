@@ -219,6 +219,122 @@ export function eventArgs(id, token, agent, text) {
   return { p_id: id, p_token: token, p_agent: String(agent ?? ''), p_text: t || '…' };
 }
 
+// ——— Contrôle du correctif (job publish, avant tout jeton d'écriture) ———
+
+const PATCH_MAX_BYTES = 20000000;
+
+/** Chemin git entre guillemets (style C : \", \\, \t, \n, octal UTF-8) → texte. */
+function unquoteGitPath(quoted) {
+  const bytes = [];
+  for (let i = 1; i < quoted.length; i++) {
+    const ch = quoted[i];
+    if (ch === '"') break;
+    if (ch !== '\\') {
+      bytes.push(...Buffer.from(ch, 'utf8'));
+      continue;
+    }
+    const next = quoted[++i] ?? '';
+    const octal = /^[0-7]{3}/.exec(quoted.slice(i, i + 3));
+    if (octal) {
+      bytes.push(Number.parseInt(octal[0], 8));
+      i += 2;
+    } else {
+      const map = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v' };
+      bytes.push(...Buffer.from(map[next] ?? next, 'utf8'));
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
+/** Fin de la chaîne entre guillemets commençant à `start` (index du guillemet fermant). */
+function closingQuote(text, start) {
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === '"') return i;
+  }
+  return text.length;
+}
+
+/** Valeur d'un en-tête (« rename from X », « --- a/X ») : guillemets retirés, horodatage ignoré. */
+function headerPath(value) {
+  if (value.startsWith('"')) return unquoteGitPath(value.slice(0, closingQuote(value, 0) + 1));
+  return value.replace(/\t.*$/, '');
+}
+
+/** Chemin sans son premier composant (comme `git apply -p1`). */
+function stripComponent(path) {
+  const at = path.indexOf('/');
+  return at === -1 ? path : path.slice(at + 1);
+}
+
+/** Chemins candidats de « diff --git a/X b/Y » (toutes les coupures possibles si non quotés). */
+function diffGitPaths(rest) {
+  if (rest.startsWith('"')) {
+    const end = closingQuote(rest, 0);
+    const second = rest.slice(end + 1).trimStart();
+    return [unquoteGitPath(rest.slice(0, end + 1)), headerPath(second)];
+  }
+  const quotedSecond = rest.indexOf(' "');
+  if (quotedSecond !== -1) return [rest.slice(0, quotedSecond), headerPath(rest.slice(quotedSecond + 1))];
+  // « a/x y b/x y » est ambigu : on garde chaque découpe possible (refus plus large, jamais plus étroit).
+  const paths = [rest];
+  for (let i = rest.indexOf(' '); i !== -1; i = rest.indexOf(' ', i + 1)) paths.push(rest.slice(0, i), rest.slice(i + 1));
+  return paths;
+}
+
+/**
+ * Tous les chemins qu'un correctif peut toucher, anciens et nouveaux : en-têtes `diff --git`,
+ * `rename from/to`, `copy from/to`, `---`/`+++` (premier composant a/ ou b/ retiré).
+ * Lecture volontairement large : un chemin en trop ne fait que refuser le correctif.
+ */
+export function patchPaths(text) {
+  const paths = new Set();
+  const add = (path, strip) => {
+    if (!path || path === '/dev/null') return;
+    paths.add(path);
+    if (strip) paths.add(stripComponent(path));
+  };
+  for (const line of String(text).split('\n')) {
+    let m;
+    if ((m = /^diff --git (.*)$/.exec(line))) diffGitPaths(m[1]).forEach((p) => add(p, true));
+    else if ((m = /^(?:rename|copy) (?:from|to) (.*)$/.exec(line))) add(headerPath(m[1]), false);
+    else if ((m = /^(?:---|\+\+\+) (.*)$/.exec(line))) add(headerPath(m[1]), true);
+  }
+  return [...paths];
+}
+
+/** Vrai si un chemin, ancien ou nouveau, passe par un dossier `.github` (casse ignorée). */
+export function patchTouchesGithub(text) {
+  return patchPaths(text).some((path) =>
+    path
+      .replace(/\\/g, '/')
+      .split('/')
+      .some((part) => part.trim().toLowerCase() === '.github'),
+  );
+}
+
+/** Motif de refus du correctif en français, ou null s'il est acceptable. */
+export function checkPatch(text) {
+  const patch = String(text);
+  if (Buffer.byteLength(patch, 'utf8') > PATCH_MAX_BYTES) return 'Correctif refusé : il dépasse 20 Mo.';
+  if (patchTouchesGithub(patch)) return 'Correctif refusé : il touche le dossier .github/ du projet.';
+  if (/^(?:GIT binary patch|Binary files .* differ)$/m.test(patch)) return 'Correctif refusé : il contient des fichiers binaires.';
+  return null;
+}
+
+/** Inscrit un motif d'échec dans le compte rendu (créé s'il manque), sans toucher au reste. */
+function writeFailure(d, reason) {
+  const path = d.env.MISSION_REPORT || 'report.json';
+  let report = readJson(d.fs, path);
+  if (!report || typeof report !== 'object' || Array.isArray(report)) report = {};
+  const text = truncate(reason, LIMITS.failure);
+  report.failure = text;
+  if (typeof report.summary !== 'string' || !report.summary.trim()) report.summary = truncate(reason, LIMITS.summary);
+  if (!Array.isArray(report.files)) report.files = [];
+  if (!Array.isArray(report.to_verify)) report.to_verify = [];
+  d.fs.writeFileSync(path, JSON.stringify(report));
+}
+
 // ——— CLI (qg.mjs) ———
 
 const BRIEF_FILE = 'brief.json';
@@ -315,6 +431,30 @@ const commands = {
     return 0;
   },
 
+  /** Contrôle du correctif : 0 s'il est acceptable ; sinon motif dans le compte rendu et 1. */
+  async 'check-patch'([file], d) {
+    let text = null;
+    try {
+      text = String(d.fs.readFileSync(file ?? '', 'utf8'));
+    } catch {
+      text = null;
+    }
+    const reason = text === null ? 'Correctif refusé : correctif illisible.' : checkPatch(text);
+    if (!reason) {
+      d.log('Correctif accepté.');
+      return 0;
+    }
+    writeFailure(d, reason);
+    d.log(`::error::${oneLine(reason)}`);
+    return 1;
+  },
+
+  /** Inscrit un motif de refus dans le compte rendu (le shell décide de l'échec). */
+  async refuse([text], d) {
+    writeFailure(d, String(text ?? '').trim() || 'Correctif refusé.');
+    return 0;
+  },
+
   async next(_args, d) {
     const row = firstRow(readJson(d.fs, NEXT_FILE));
     if (!row) return 0;
@@ -342,7 +482,7 @@ export async function run(argv, d) {
   const [name, ...args] = argv;
   const command = Object.hasOwn(commands, name ?? '') ? commands[name] : null;
   if (!command) {
-    d.log('::error::usage : qg.mjs brief | event <agent> <texte> | triage <fichier> | finish <ok|fail> [pr] [url] [aperçu] | next');
+    d.log('::error::usage : qg.mjs brief | event <agent> <texte> | triage <fichier> | finish <ok|fail> [pr] [url] [aperçu] | next | check-patch <fichier> | refuse <texte>');
     return 2;
   }
   try {

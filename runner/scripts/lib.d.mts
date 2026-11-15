@@ -79,4 +79,7 @@ export declare function eventArgs(
   agent: string,
   text: string,
 ): { p_id: string; p_token: string; p_agent: string; p_text: string };
+export declare function patchPaths(text: string): string[];
+export declare function patchTouchesGithub(text: string): boolean;
+export declare function checkPatch(text: string): string | null;
 export declare function run(argv: string[], deps: RunDeps): Promise<number>;

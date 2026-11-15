@@ -167,16 +167,20 @@ describe('runner/ (dépôt qg-runner)', () => {
     expect(verify).toBeGreaterThan(-1);
     expect(write).toBeGreaterThan(verify);
     const step = publish.slice(verify, write);
-    expect(step).toMatch(/--numstat/);
-    expect(step).toMatch(/\.github\//);
-    expect(step).toMatch(/20000000/);
-    expect(step).toMatch(/binaire/);
+    // Taille, .github/ (chemins anciens et nouveaux) et binaires : checkPatch (lib.mjs, testé à part).
+    expect(step).toMatch(/qg\.mjs" check-patch "\$patch"/);
+    expect(step).toMatch(/apply --check "\$patch"/);
+    expect(step).toMatch(/qg\.mjs" refuse /);
     // Dépôt et base revalidés dans publish.
     expect(publish).toMatch(/\^\[0-9a-f\]\{40\}\$/);
     expect(publish).toMatch(/owner: \$\{\{ steps\.guard\.outputs\.owner \}\}/);
     expect(publish).toContain('Vérifications lancées pendant le développement (non garanties)');
     // Budget unique pour les vérifications du dépôt.
-    expect(jobs(read(WORKFLOW)).dev).toMatch(/budget=600/);
+    const dev = jobs(read(WORKFLOW)).dev;
+    expect(dev).toMatch(/budget=600/);
+    // Jamais de `timeout 0` : budget épuisé = script sauté.
+    expect(dev).toMatch(/budget dépassé/);
+    expect(dev).toMatch(/-le 0/);
   });
 
   it('only runner/.github/actions/claude/action.yml references anthropics/claude-code-action', () => {

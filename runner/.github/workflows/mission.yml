@@ -442,11 +442,13 @@ jobs:
             exit 0
           fi
           for script in test lint build; do
+            remaining=$(left)
             if ! node -e 'const p = require("./package.json"); process.exit(p.scripts && p.scripts[process.argv[1]] ? 0 : 1)' "$script"; then
               echo "$script : absent" >> "$checks"
-            elif [ "$(left)" -le 0 ]; then
-              echo "$script : non lancé (temps écoulé)" >> "$checks"
-            elif timeout "$(left)" npm run "$script" > "$RUNNER_TEMP/out-$script.log" 2>&1; then
+            elif [ "$remaining" -le 0 ]; then
+              # Jamais de `timeout 0` (qui désactive la limite) : le script est sauté.
+              echo "$script : non lancé (budget dépassé)" >> "$checks"
+            elif timeout "$remaining" npm run "$script" > "$RUNNER_TEMP/out-$script.log" 2>&1; then
               echo "$script : ok" >> "$checks"
             else
               echo "$script : échec ou temps écoulé" >> "$checks"
@@ -589,52 +591,16 @@ jobs:
         id: verify
         if: steps.guard.outputs.changes == 'true'
         run: |
-          cd "$GITHUB_WORKSPACE/project"
+          # Refus (taille > 20 Mo, chemin ancien ou nouveau sous .github/, binaire) : le motif part
+          # dans le compte rendu, puis l'étape d'échec lance finish fail et next.
+          cd "$RUNNER_TEMP/qg"
           patch="$RUNNER_TEMP/out/change.patch"
-          reason=""
-          size=$(wc -c < "$patch")
-          if [ "$size" -gt 20000000 ]; then
-            reason="Correctif refusé : il dépasse 20 Mo."
-          elif ! git -c core.hooksPath=/dev/null apply --check "$patch" 2> /dev/null; then
-            reason="Correctif refusé : il ne s'applique pas sur le commit de base."
-          else
-            reason=$(git -c core.hooksPath=/dev/null apply --numstat -z "$patch" | node -e '
-              const parts = require("fs").readFileSync(0, "utf8").split("\0");
-              const paths = [];
-              let binary = false;
-              for (let i = 0; i < parts.length; i++) {
-                const m = /^(\S+)\t(\S+)\t(.*)$/s.exec(parts[i]);
-                if (!m) continue;
-                if (m[1] === "-" || m[2] === "-") binary = true;
-                // Renommage ou copie : chemin vide, puis ancien et nouveau chemins.
-                if (m[3] === "") { paths.push(parts[i + 1], parts[i + 2]); i += 2; } else paths.push(m[3]);
-              }
-              if (paths.some((p) => p === ".github" || (p || "").startsWith(".github/"))) {
-                process.stdout.write("Correctif refusé : il modifie le dossier .github/ du projet.");
-              } else if (binary) {
-                process.stdout.write("Correctif refusé : il contient des fichiers binaires.");
-              }
-            ')
+          node "$RUNNER_TEMP/qg/scripts/qg.mjs" check-patch "$patch"
+          if ! git -C "$GITHUB_WORKSPACE/project" -c core.hooksPath=/dev/null apply --check "$patch"; then
+            echo "::error::Le correctif ne s'applique pas sur le commit de base."
+            node "$RUNNER_TEMP/qg/scripts/qg.mjs" refuse "Correctif refusé : il ne s'applique pas sur le commit de base."
+            exit 1
           fi
-          if [ -z "$reason" ]; then
-            echo "Correctif accepté."
-            exit 0
-          fi
-          echo "::error::$reason"
-          # Le motif du refus part dans le compte rendu (job d'échec : finish fail puis next).
-          REASON="$reason" node -e '
-            const fs = require("fs");
-            const file = `${process.env.RUNNER_TEMP}/qg/report.json`;
-            let report = {};
-            try { report = JSON.parse(fs.readFileSync(file, "utf8")) || {}; } catch { report = {}; }
-            if (typeof report !== "object" || Array.isArray(report)) report = {};
-            report.failure = process.env.REASON;
-            if (typeof report.summary !== "string" || !report.summary.trim()) report.summary = process.env.REASON;
-            if (!Array.isArray(report.files)) report.files = [];
-            if (!Array.isArray(report.to_verify)) report.to_verify = [];
-            fs.writeFileSync(file, JSON.stringify(report));
-          '
-          exit 1
 
       - name: Jeton d'écriture sur le dépôt du projet
         id: app_write
