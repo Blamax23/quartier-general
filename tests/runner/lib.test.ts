@@ -6,6 +6,7 @@ import {
   finishArgs,
   parseTriage,
   pgJsonLength,
+  prBody,
   readReport,
   rpc,
   run,
@@ -462,5 +463,68 @@ describe('review fixes', () => {
     expect(parseTriage(text)).toEqual({ size: 'correction', lead: 'jules', reason: 'r', cahier: 'c' });
     expect(parseTriage('{"type":"system"}').reason).toBe('tri impossible');
     expect(parseTriage('{"type":"x"} {"size":"enorme","lead":"lea"}').reason).toBe('tri impossible');
+  });
+});
+
+describe('prBody / qg.mjs pr-body', () => {
+  const brief = {
+    what: 'Ajouter un export CSV\nsur la page des résultats',
+    size: 'petite',
+    lead: 'noah',
+    triage_reason: 'Un composant et une route.',
+    started_at: 1_000_000,
+  };
+  const report = {
+    summary: 'Export CSV ajouté.',
+    files: ['src/export.ts', 'a`b.ts'],
+    to_verify: ['Ouvrir la page et cliquer sur Exporter'],
+  };
+
+  it('includes the request, the triage size and reason, the duration and the report', () => {
+    const body = prBody({ brief, report, now: 1_000_000 + 754_000 });
+    expect(body).toContain('Mission du QG, travail de Noah.');
+    expect(body).toContain('## Demande');
+    expect(body).toContain('> Ajouter un export CSV\n> sur la page des résultats');
+    expect(body).toContain('Taille : petite');
+    expect(body).toContain('Un composant et une route.');
+    expect(body).toContain('Durée : 12 min 34 s');
+    expect(body).toContain('Export CSV ajouté.');
+    expect(body).toContain("- `a'b.ts`");
+    expect(body).toContain('- [ ] Ouvrir la page et cliquer sur Exporter');
+    expect(body).toContain("Cette PR n'est jamais fusionnée automatiquement.");
+  });
+
+  it('survives missing or malformed brief and report', () => {
+    const body = prBody({ brief: null, report: 'x', now: 0 });
+    expect(body).toContain('_Compte rendu absent._');
+    expect(body).not.toContain('## Demande');
+    expect(body).not.toContain('Durée');
+    expect(body).toContain('Mission du QG.');
+  });
+
+  it('bounds untrusted text', () => {
+    const body = prBody({ brief: { ...brief, what: 'w'.repeat(5000), triage_reason: 'r'.repeat(5000) }, report, now: 1_000_000 });
+    expect(body).not.toContain('w'.repeat(2001));
+    expect(body).not.toContain('r'.repeat(501));
+    expect(body).toContain('Durée : 0 s');
+  });
+
+  it('pr-body <fichier> reads brief.json and report.json and writes the body', async () => {
+    const { d, fs } = deps({
+      files: { 'brief.json': JSON.stringify(brief), 'report.json': JSON.stringify(report) },
+      now: () => 1_000_000 + 65_000,
+    });
+    expect(await run(['pr-body', '/tmp/pr-body.md'], d)).toBe(0);
+    const body = fs.store.get('/tmp/pr-body.md')!;
+    expect(body).toContain('Durée : 1 min 5 s');
+    expect(body).toContain('Taille : petite');
+    expect(body.endsWith('\n')).toBe(true);
+    expect(await run(['pr-body'], d)).not.toBe(0);
+  });
+
+  it('pr-body falls back to the LEAD env when brief.json is missing', async () => {
+    const { d, fs } = deps({ env: { LEAD: 'jules' } });
+    expect(await run(['pr-body', 'out.md'], d)).toBe(0);
+    expect(fs.store.get('out.md')).toContain('Mission du QG, travail de Jules.');
   });
 });

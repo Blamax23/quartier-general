@@ -186,6 +186,38 @@ describe('runner/ (dépôt qg-runner)', () => {
     for (const m of dev.matchAll(/timeout "\$(\w+)"/g)) expect(dev).toContain(`[ "$${m[1]}" -le 0 ]`);
   });
 
+  it('records a French failure reason (no change, patch over 20 MB) in the trusted publish job', () => {
+    const all = jobs(read(WORKFLOW));
+    // Le job dev ne laisse qu'un marqueur vide ; le motif est écrit par publish, avant finish fail.
+    expect(all.dev).toMatch(/: > "\$RUNNER_TEMP\/out\/patch-too-big"/);
+    expect(all.dev).not.toMatch(/qg\.mjs" refuse/);
+    const publish = all.publish;
+    const tooBig = publish.indexOf('qg.mjs" refuse "Modification trop volumineuse (plus de 20 Mo)."');
+    const noChange = publish.indexOf('qg.mjs" refuse "Aucune modification produite."');
+    const rebuilt = publish.indexOf('Reconstituer brief.json et le compte rendu');
+    const fail = publish.indexOf('qg.mjs" finish fail');
+    expect(tooBig).toBeGreaterThan(rebuilt);
+    expect(noChange).toBeGreaterThan(rebuilt);
+    expect(fail).toBeGreaterThan(tooBig);
+    expect(fail).toBeGreaterThan(noChange);
+    expect(publish.slice(publish.lastIndexOf('- name:', tooBig), tooBig)).toMatch(/patch-too-big/);
+    // refuse écrit report.json dans le dossier QG : celui que lit finish.
+    expect(publish.slice(publish.lastIndexOf('- name:', tooBig), tooBig)).toMatch(/cd "\$RUNNER_TEMP\/qg"/);
+    expect(publish.slice(noChange - 80, noChange)).toMatch(/cd "\$RUNNER_TEMP\/qg"/);
+  });
+
+  it('PR body is built by qg.mjs pr-body from the brief read by prepare (no outputs, no inline text)', () => {
+    const all = jobs(read(WORKFLOW));
+    expect(all.prepare).toMatch(/name: brief\n/);
+    expect(all.publish).toMatch(/name: brief\n/);
+    const pr = all.publish.slice(all.publish.indexOf('id: pr\n'), all.publish.indexOf('Journal — le lead ouvre la PR'));
+    expect(pr).toMatch(/qg\.mjs" pr-body "\$RUNNER_TEMP\/pr-body\.md"/);
+    expect(pr).toMatch(/--body-file pr-body\.md/);
+    expect(pr).not.toMatch(/node - <</);
+    expect(pr).not.toMatch(/report\.(summary|files|to_verify)/);
+    expect(read(WORKFLOW)).not.toMatch(/outputs\.(what|size|triage_reason)/);
+  });
+
   it('only runner/.github/actions/claude/action.yml references anthropics/claude-code-action', () => {
     const users = walk(RUNNER).filter((file) => read(file).includes('anthropics/claude-code-action'));
     expect(users.map((file) => relative(RUNNER, file))).toEqual([join('.github', 'actions', 'claude', 'action.yml')]);

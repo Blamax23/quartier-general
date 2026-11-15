@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // CLI du runner QG (GitHub Actions) : fine couche au-dessus de lib.mjs.
 // Usage : qg.mjs brief | event <agent> <texte> | triage <fichier> | finish <ok|fail> [pr] [url] [aperçu] | next
-//         | check-patch <fichier> | refuse <texte>
+//         | check-patch <fichier> | refuse <texte> | pr-body <fichier>
 import { execFile } from 'node:child_process';
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { promisify } from 'node:util';

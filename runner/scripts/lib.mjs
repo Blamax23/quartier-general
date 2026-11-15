@@ -340,6 +340,50 @@ function writeFailure(d, reason) {
   d.fs.writeFileSync(path, JSON.stringify(report));
 }
 
+// ——— Corps de la PR (job publish) ———
+
+const LEAD_NAMES = { lea: 'Léa', noah: 'Noah', jules: 'Jules' };
+
+/** Durée lisible en français : « 12 min 34 s » ou « 8 s ». */
+function formatDuration(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return m > 0 ? `${m} min ${s} s` : `${s} s`;
+}
+
+/**
+ * Corps de la PR, en Markdown : demande, tri (taille et raison), durée, compte rendu.
+ * `brief` et `report` sont lus de fichiers : tout champ absent ou mal typé est ignoré, le texte est borné.
+ */
+export function prBody({ brief, report, now }) {
+  const b = brief && typeof brief === 'object' && !Array.isArray(brief) ? brief : {};
+  const r = report && typeof report === 'object' && !Array.isArray(report) ? report : {};
+  const text = (value, max) => (typeof value === 'string' ? truncate(value.trim(), max) : '');
+  const list = (items, maxItems, max) => stringList(items, maxItems, max);
+  const name = LEADS.includes(b.lead) ? LEAD_NAMES[b.lead] : '';
+
+  const lines = [name ? `Mission du QG, travail de ${name}.` : 'Mission du QG.', ''];
+  const what = text(b.what, 2000);
+  if (what) lines.push('## Demande', '', ...what.split(/\r?\n/).map((l) => (l.trim() ? `> ${l}` : '>')), '');
+  const facts = [];
+  if (SIZES.includes(b.size)) {
+    const reason = text(b.triage_reason, LIMITS.reason).replace(/\s+/g, ' ');
+    facts.push(`- Taille : ${b.size}${reason ? ` — ${reason}` : ''}`);
+  }
+  const started = Number(b.started_at);
+  if (Number.isFinite(started) && started > 0) {
+    facts.push(`- Durée : ${formatDuration(Math.max(0, Math.round((now - started) / 1000)) || 0)}`);
+  }
+  if (facts.length) lines.push(...facts, '');
+  lines.push('## Compte rendu', '', text(r.summary, LIMITS.summary) || '_Compte rendu absent._', '');
+  const files = list(r.files, LIMITS.files, LIMITS.file);
+  if (files.length) lines.push('## Fichiers touchés', '', ...files.map((f) => `- \`${f.replace(/[`\r\n]/g, "'")}\``), '');
+  const toVerify = list(r.to_verify, LIMITS.files, LIMITS.toVerifyItem);
+  if (toVerify.length) lines.push('## À vérifier par un humain', '', ...toVerify.map((t) => `- [ ] ${t.replace(/[\r\n]+/g, ' ')}`), '');
+  lines.push('---', `_${name ? `${name} (QG)` : 'QG'}. Cette PR n'est jamais fusionnée automatiquement._`);
+  return `${lines.join('\n')}\n`;
+}
+
 // ——— CLI (qg.mjs) ———
 
 const BRIEF_FILE = 'brief.json';
@@ -454,6 +498,22 @@ const commands = {
     return 1;
   },
 
+  /** Écrit le corps de la PR dans <fichier>, à partir de brief.json et du compte rendu. */
+  async 'pr-body'([file], d) {
+    if (!file) throw new Error('pr-body : fichier de sortie requis.');
+    let brief = readJson(d.fs, BRIEF_FILE);
+    if (!brief || typeof brief !== 'object' || Array.isArray(brief)) brief = {};
+    // Lead validé par le job prepare (sortie) si brief.json ne le porte pas.
+    if (!LEADS.includes(brief.lead) && LEADS.includes(d.env.LEAD)) brief = { ...brief, lead: d.env.LEAD };
+    const body = prBody({
+      brief,
+      report: readJson(d.fs, d.env.MISSION_REPORT || 'report.json'),
+      now: d.now(),
+    });
+    d.fs.writeFileSync(file, body);
+    return 0;
+  },
+
   /** Inscrit un motif de refus dans le compte rendu (le shell décide de l'échec). */
   async refuse([text], d) {
     writeFailure(d, String(text ?? '').trim() || 'Correctif refusé.');
@@ -487,7 +547,7 @@ export async function run(argv, d) {
   const [name, ...args] = argv;
   const command = Object.hasOwn(commands, name ?? '') ? commands[name] : null;
   if (!command) {
-    d.log('::error::usage : qg.mjs brief | event <agent> <texte> | triage <fichier> | finish <ok|fail> [pr] [url] [aperçu] | next | check-patch <fichier> | refuse <texte>');
+    d.log('::error::usage : qg.mjs brief | event <agent> <texte> | triage <fichier> | finish <ok|fail> [pr] [url] [aperçu] | next | check-patch <fichier> | refuse <texte> | pr-body <fichier>');
     return 2;
   }
   try {

@@ -15,6 +15,15 @@ Pourquoi trois jobs : dans le job `dev`, Claude exécute du code (`npm`, `npx`, 
 
 Le texte d'une demande n'est jamais placé dans une commande ni dans le YAML : Claude le lit dans `brief.json`, comme une donnée.
 
+### Risques acceptés
+
+- Dans le job `dev`, le code lancé par Claude (scripts du dépôt, `npx`) peut lire le jeton de la mission. Ce jeton ne donne accès qu'à la ligne de cette mission (journal, fin) : au pire, la mission est mal terminée.
+- Ce même code peut extraire le jeton OAuth de Claude : le nettoyage de l'environnement est fait au mieux, sans garantie. Si cela devient un souci, passe à une clé API avec un plafond de dépense (voir « Passer à une clé API ») : une fuite coûte alors au plus ce plafond.
+
+### File d'attente
+
+Si le balayage ou un déclenchement échoue, une mission acceptée peut rester en file. Elle repart dès qu'une personne ouvre le QG : le chargement de la page relance la file (`mission_kick`).
+
 ## Mise en route (Maxime)
 
 Fais ces étapes dans l'ordre. Aucune valeur secrète ne doit être écrite dans un fichier du dépôt : elles vont uniquement dans les réglages de Supabase, GitHub et Vercel.
@@ -28,13 +37,15 @@ Fais ces étapes dans l'ordre. Aucune valeur secrète ne doit être écrite dans
    npx supabase db push
    ```
 3. Vérifie que l'extension `pg_cron` est active (Database → Extensions) et que la tâche de balayage existe (Integrations → Cron) : elle passe en échec les missions bloquées.
-4. Crée les deux comptes sur le projet hébergé avec le script existant, en le pointant vers ce projet (la clé `service_role` reste dans ton terminal, jamais dans un fichier) :
+4. Crée les deux comptes sur le projet hébergé avec le script existant, en le pointant vers ce projet (la clé `service_role` et les mots de passe restent dans ton terminal, jamais dans un fichier ni dans l'historique du shell : `read -rs` les lit sans les afficher) :
    ```bash
    export SUPABASE_URL='https://<ref-du-projet>.supabase.co'
    read -rs SUPABASE_SERVICE_ROLE_KEY && export SUPABASE_SERVICE_ROLE_KEY   # colle la clé, puis Entrée
-   node scripts/create-account.mjs <email-de-maxime> '<mot-de-passe>' Maxime dev maxime
-   node scripts/create-account.mjs <email-d-adrien> '<mot-de-passe>' Adrien video adrien
-   unset SUPABASE_SERVICE_ROLE_KEY
+   read -rs QG_PASSWORD   # tape le mot de passe de Maxime, puis Entrée
+   node scripts/create-account.mjs <email-de-maxime> "$QG_PASSWORD" Maxime dev maxime
+   read -rs QG_PASSWORD   # tape le mot de passe d'Adrien, puis Entrée
+   node scripts/create-account.mjs <email-d-adrien> "$QG_PASSWORD" Adrien video adrien
+   unset SUPABASE_SERVICE_ROLE_KEY QG_PASSWORD
    ```
 
 ### 2. Dépôt `qg-runner`
@@ -123,5 +134,6 @@ Si le jeton d'abonnement coince (conditions ou quota), crée une clé API Anthro
 - [ ] **Grosse demande** (ex. « ajouter une connexion des membres ») : la mission attend Maxime avec le classement, la raison et le cahier. « Go » → le run `dev` démarre et ouvre une PR.
 - [ ] **Refus** : une autre grosse demande, « Refuser » → mission « refusée », aucun run `dev`.
 - [ ] **Échec simulé** : pendant un run `dev`, annule-le dans Actions (« Cancel workflow run »). La mission passe « échouée » avec un compte rendu. « Relancer » la remet en file et un nouveau run `dev` repart sur la même branche.
+- [ ] **Deux missions sur le même dépôt** : envoie deux petites demandes sur Adrille Rallye coup sur coup. La seconde attend « acceptée » ; à la fin de la première, le run `dev` de la seconde démarre seul, déclenché par `next` (acteur `github-actions[bot]`). Cela vérifie `allowed_bots` de l'action Claude.
 - [ ] **Projet sans dépôt** : une demande sur Site du studio est classée grosse ; « Go » est grisé avec « Relie d'abord un dépôt à ce projet ».
 - [ ] Aucun push sur `main` d'`ARWebsite` dans l'historique, aucun secret visible dans les journaux des runs.

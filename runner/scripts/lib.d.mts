@@ -82,4 +82,5 @@ export declare function eventArgs(
 export declare function patchPaths(text: string): string[];
 export declare function patchTouchesGithub(text: string): boolean;
 export declare function checkPatch(text: string): string | null;
+export declare function prBody(input: { brief: unknown; report: unknown; now: number }): string;
 export declare function run(argv: string[], deps: RunDeps): Promise<number>;

@@ -304,12 +304,24 @@ jobs:
           echo "base_sha=$sha" >> "$GITHUB_OUTPUT"
           tar -czf "$RUNNER_TEMP/pack/project.tgz" -C "$GITHUB_WORKSPACE" .
           cp "$RUNNER_TEMP/qg/brief.json" "$RUNNER_TEMP/pack/brief.json"
+          mkdir -p "$RUNNER_TEMP/brief"
+          cp "$RUNNER_TEMP/qg/brief.json" "$RUNNER_TEMP/brief/brief.json"
 
       - name: Transmettre le projet au job dev
         uses: actions/upload-artifact@v7
         with:
           name: project
           path: ${{ runner.temp }}/pack
+          if-no-files-found: error
+          retention-days: 1
+
+      # brief.json lu par un job de confiance (demande, tri) : le job publish le reprend tel quel,
+      # jamais la copie passée par le job dev.
+      - name: Transmettre la mission au job de publication
+        uses: actions/upload-artifact@v7
+        with:
+          name: brief
+          path: ${{ runner.temp }}/brief
           if-no-files-found: error
           retention-days: 1
 
@@ -420,6 +432,8 @@ jobs:
           if [ "$size" -gt 20000000 ]; then
             echo "::error::Correctif trop gros (plus de 20 Mo)."
             rm -f "$RUNNER_TEMP/out/change.patch"
+            # Marqueur sans contenu : le job publish en tire un motif fixe, en français.
+            : > "$RUNNER_TEMP/out/patch-too-big"
             exit 1
           fi
 
@@ -515,6 +529,14 @@ jobs:
           name: mission
           path: ${{ runner.temp }}/out
 
+      - name: Récupérer la mission lue par le job prepare
+        if: needs.prepare.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: brief
+          path: ${{ runner.temp }}/brief
+
       - name: Reconstituer brief.json et le compte rendu
         env:
           STARTED_AT: ${{ needs.prepare.outputs.started_at }}
@@ -524,7 +546,16 @@ jobs:
           const fs = require('node:fs');
           const out = `${process.env.RUNNER_TEMP}/out`;
           const started = Number(process.env.STARTED_AT);
-          if (Number.isFinite(started) && started > 0) fs.writeFileSync('brief.json', JSON.stringify({ started_at: started }));
+          // Demande, taille et raison du tri pour le corps de la PR ; started_at pour la durée.
+          let brief = null;
+          try {
+            brief = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/brief/brief.json`, 'utf8'));
+          } catch {
+            brief = null;
+          }
+          if (!brief || typeof brief !== 'object' || Array.isArray(brief)) brief = {};
+          if (Number.isFinite(started) && started > 0) brief.started_at = started;
+          if (Object.keys(brief).length) fs.writeFileSync('brief.json', JSON.stringify(brief));
           let report = null;
           try {
             report = JSON.parse(fs.readFileSync(`${out}/report.json`, 'utf8'));
@@ -543,6 +574,14 @@ jobs:
           report.to_verify = [...checks.map((c) => `${label} — ${c}`), ...toVerify];
           fs.writeFileSync('report.json', JSON.stringify(report));
           NODE
+
+      - name: Motif d'échec du job dev
+        if: needs.dev.result == 'failure'
+        run: |
+          cd "$RUNNER_TEMP/qg"
+          if [ -f "$RUNNER_TEMP/out/patch-too-big" ]; then
+            node "$RUNNER_TEMP/qg/scripts/qg.mjs" refuse "Modification trop volumineuse (plus de 20 Mo)."
+          fi
 
       - name: Garde — jamais la branche par défaut
         id: guard
@@ -567,6 +606,7 @@ jobs:
             echo "changes=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::Aucune modification produite."
+            (cd "$RUNNER_TEMP/qg" && node "$RUNNER_TEMP/qg/scripts/qg.mjs" refuse "Aucune modification produite.")
             echo "changes=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -667,34 +707,10 @@ jobs:
           DEFAULT_BRANCH: ${{ needs.prepare.outputs.default_branch }}
           LEAD: ${{ needs.prepare.outputs.lead }}
         run: |
+          # Corps construit par qg.mjs à partir de brief.json et report.json : aucun texte
+          # de la demande ni du compte rendu ne passe par le shell.
+          (cd "$RUNNER_TEMP/qg" && node "$RUNNER_TEMP/qg/scripts/qg.mjs" pr-body "$RUNNER_TEMP/pr-body.md")
           cd "$RUNNER_TEMP"
-          node - <<'NODE'
-          const fs = require('node:fs');
-          const names = { lea: 'Léa', noah: 'Noah', jules: 'Jules' };
-          const name = names[process.env.LEAD];
-          let report = {};
-          try {
-            report = JSON.parse(fs.readFileSync(`${process.env.RUNNER_TEMP}/qg/report.json`, 'utf8')) || {};
-          } catch {
-            report = {};
-          }
-          const list = (items) => (Array.isArray(items) ? items.filter((x) => typeof x === 'string').slice(0, 100) : []);
-          const text = (value, max) => (typeof value === 'string' ? value.slice(0, max) : '');
-          const lines = [
-            `Mission du QG, travail de ${name}.`,
-            '',
-            '## Compte rendu',
-            '',
-            text(report.summary, 2000) || '_Compte rendu absent._',
-            '',
-          ];
-          const files = list(report.files);
-          if (files.length) lines.push('## Fichiers touchés', '', ...files.map((f) => `- \`${f.replace(/`/g, "'").slice(0, 300)}\``), '');
-          const toVerify = list(report.to_verify);
-          if (toVerify.length) lines.push('## À vérifier par un humain', '', ...toVerify.map((t) => `- [ ] ${t.slice(0, 500)}`), '');
-          lines.push('---', `_${name} (QG). Cette PR n'est jamais fusionnée automatiquement._`);
-          fs.writeFileSync('pr-body.md', `${lines.join('\n')}\n`);
-          NODE
           title=$(head -n 1 "$RUNNER_TEMP/commit-message.txt")
           url=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json url --jq '.[0].url // empty')
           if [ -n "$url" ]; then
