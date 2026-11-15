@@ -145,6 +145,25 @@ describe("Missions UI", () => {
     expect(send).toBeEnabled();
   });
 
+  it("« enregistrée mais pas démarrée »: clears the draft, closes the form and reports it in the feed", async () => {
+    const { actions, store } = renderBar(ADRIEN);
+    const notStarted = "La demande est enregistrée mais le robot n'a pas pu démarrer.";
+    actions.createMission.mockResolvedValueOnce({ ok: false, error: notStarted });
+    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
+    fireEvent.change(screen.getByLabelText("Que veux-tu ?"), { target: { value: "Un mode sombre" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Envoyer" }));
+    });
+    expect(screen.queryByRole("form", { name: "Demander une fonctionnalité" })).toBeNull();
+    const feed = store.feed().map((e) => e.text);
+    expect(feed.some((t) => t.includes(notStarted))).toBe(true);
+    expect(feed).not.toContain("📨 Demande envoyée");
+    // le brouillon est vidé : rouvrir ne propose pas de renvoyer le doublon
+    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
+    expect(screen.getByLabelText("Que veux-tu ?")).toHaveValue("");
+    expect(actions.createMission).toHaveBeenCalledTimes(1);
+  });
+
   it("site-studio is labelled « pas encore de dépôt »", () => {
     renderBar(MAXIME);
     fireEvent.click(screen.getByRole("button", { name: /Demander/ }));

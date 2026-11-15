@@ -158,6 +158,45 @@ describe('createMissionsStore', () => {
     expect(playChain).not.toHaveBeenCalled();
   });
 
+  it('merges a partial realtime UPDATE: undefined keys keep their previous values (TOAST)', () => {
+    const { store, playChain } = mk();
+    const m = mission({
+      state: 'en_cours',
+      lead: 'noah',
+      what: 'un long texte',
+      cahier: 'cahier',
+      report: { summary: 'Fait.', files: [], to_verify: [], duration_s: 3 },
+    });
+    store.load([m]);
+    const partial = { ...m, state: 'terminee', what: undefined, cahier: undefined, report: undefined } as unknown as MissionRow;
+    store.applyMission(partial);
+    const got = store.get(m.id)!;
+    expect(got.state).toBe('terminee');
+    expect(got.what).toBe('un long texte');
+    expect(got.cahier).toBe('cahier');
+    expect(got.report).toMatchObject({ summary: 'Fait.' });
+    expect(playChain).toHaveBeenCalledWith([
+      ['noah', 'maxime', 'compte rendu : un long texte'],
+      ['maxime', 'adrien', "c'est prêt : un long texte"],
+    ]);
+    // une valeur null reçue remplace bien l'ancienne
+    store.applyMission({ ...got, cahier: null });
+    expect(store.get(m.id)?.cahier).toBeNull();
+  });
+
+  it('refusee plays maxime → author « refusée : what », nothing when maxime is the author', () => {
+    const { store, playChain } = mk();
+    const m = mission({ state: 'en_attente_maxime', what: 'une refonte' });
+    store.load([m]);
+    store.applyMission({ ...m, state: 'refusee' });
+    expect(playChain).toHaveBeenCalledWith([['maxime', 'adrien', 'refusée : une refonte']]);
+    playChain.mockClear();
+    const own = mission({ author_agent: 'maxime', state: 'en_attente_maxime' });
+    store.load([own]);
+    store.applyMission({ ...own, state: 'refusee' });
+    expect(playChain).not.toHaveBeenCalled();
+  });
+
   it('truncates what to 60 characters with an ellipsis', () => {
     const { store, playChain } = mk();
     const what = 'a'.repeat(80);

@@ -44,6 +44,16 @@ function normalize(row: MissionRow): MissionRow {
   return { ...row, report: parsed.success ? parsed.data : null };
 }
 
+/**
+ * Une mise à jour temps réel peut omettre les colonnes TOAST inchangées (what, cahier, report…) :
+ * une clé `undefined` garde la valeur connue ; une valeur `null` la remplace.
+ */
+function mergeRow(prev: MissionRow, next: MissionRow): MissionRow {
+  const merged: Record<string, unknown> = { ...prev };
+  for (const [key, value] of Object.entries(next)) if (value !== undefined) merged[key] = value;
+  return merged as unknown as MissionRow;
+}
+
 /** Trajets à jouer pour une mission passée de `prev` (undefined = inconnue) à `row.state`. */
 function chainFor(prev: MissionState | undefined, row: MissionRow): ChainStep[] {
   const what = short(row.what);
@@ -69,6 +79,8 @@ function chainFor(prev: MissionState | undefined, row: MissionRow): ChainStep[] 
       }
       return steps;
     }
+    case 'refusee':
+      return author && author !== 'maxime' ? [['maxime', author, `refusée : ${what}`]] : [];
     default:
       return [];
   }
@@ -92,8 +104,8 @@ export function createMissionsStore(opts: MissionsStoreOptions): MissionsStore {
       notify();
     },
     applyMission(raw) {
-      const row = normalize(raw);
-      const prev = byId.get(row.id);
+      const prev = byId.get(raw.id);
+      const row = normalize(prev ? mergeRow(prev, raw) : raw);
       // une relecture plus ancienne que la ligne connue ne doit ni revenir en arrière ni rejouer un trajet
       if (prev && Date.parse(row.last_activity_at) < Date.parse(prev.last_activity_at)) return;
       byId.set(row.id, row);

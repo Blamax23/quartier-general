@@ -3,7 +3,7 @@ import { AGENTS } from '@/data/agents';
 import { TOOLS } from '@/data/tools';
 import { lookSchema } from '@/data/lookSchema';
 import { validateName } from '@/data/names';
-import type { ActionResult } from './actionResult';
+import { MISSION_NOT_STARTED, type ActionResult } from './actionResult';
 import type { Dispatch } from '@/lib/github/dispatch';
 
 const EXPIRED: ActionResult = { ok: false, status: 401, error: 'Session expirée, reconnecte-toi.' };
@@ -76,7 +76,7 @@ export async function setToolConnectedCore(db: SupabaseClient, toolId: string, c
   return { ok: true };
 }
 
-const NOT_STARTED = "La demande est enregistrée mais le robot n'a pas pu démarrer.";
+const NOT_STARTED = MISSION_NOT_STARTED;
 
 function mapMissionError(err: { code?: string; message?: string }, forbidden: string): ActionResult {
   if (err.code === '42501') return { ok: false, status: 403, error: forbidden };

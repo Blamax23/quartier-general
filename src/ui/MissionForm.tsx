@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import { handleActionResult } from "@/app/actionResult";
+import { MISSION_NOT_STARTED, handleActionResult } from "@/app/actionResult";
 import type { ProjectRow } from "@/data/missions";
 import type { MissionActions } from "./commands";
 
@@ -16,8 +16,11 @@ export interface MissionFormProps {
   projects: readonly ProjectRow[];
   createMission: MissionActions["createMission"];
   navigate(href: string): void;
-  /** Appelé une fois la demande acceptée par le serveur. */
-  onDone(): void;
+  /**
+   * Appelé une fois la demande enregistrée par le serveur. `notice` est présent si elle est
+   * enregistrée mais que le robot n'a pas démarré : à montrer, sans renvoyer la demande.
+   */
+  onDone(notice?: string): void;
   /** Vrai tant qu'un brouillon existe ou qu'un envoi est en cours (le menu ne doit pas se refermer seul). */
   onLockChange?(locked: boolean): void;
 }
@@ -54,7 +57,11 @@ export function MissionForm({ projects, createMission, navigate, onDone, onLockC
       err = NETWORK_ERROR;
     }
     setSending(false);
-    if (err) setError(err);
+    if (err === MISSION_NOT_STARTED) {
+      // la mission existe déjà : vider le brouillon évite un doublon
+      setWhat("");
+      onDone(err);
+    } else if (err) setError(err);
     else {
       setWhat("");
       onDone();

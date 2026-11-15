@@ -144,10 +144,14 @@ export function TopBar({
             createMission={missionActions.createMission}
             navigate={navigate}
             onLockChange={onAskLock}
-            onDone={() => {
+            onDone={(notice) => {
               askLocked.current = false;
               setOpen(null);
-              store.pushEvent({ at: new Date(), kind: "life", text: "📨 Demande envoyée" });
+              store.pushEvent(
+                notice
+                  ? { at: new Date(), kind: "work", text: `⚠️ ${notice}` }
+                  : { at: new Date(), kind: "life", text: "📨 Demande envoyée" },
+              );
             }}
           />
         )}
