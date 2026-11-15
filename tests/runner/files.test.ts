@@ -100,11 +100,12 @@ describe('runner/ (dépôt qg-runner)', () => {
   it('mission.yml has timeout-minutes 10 (triage) and 45 (dev) and never pushes to the default branch', () => {
     const yaml = read(WORKFLOW);
     const all = jobs(yaml);
-    expect(Object.keys(all).sort()).toEqual(['dev', 'publish', 'triage']);
+    expect(Object.keys(all).sort()).toEqual(['dev', 'prepare', 'publish', 'triage']);
     expect(all.triage).toMatch(/^ {4}timeout-minutes: 10$/m);
     expect(all.dev).toMatch(/^ {4}timeout-minutes: 45$/m);
     expect(all.triage).toMatch(/if: inputs\.mode == 'triage'/);
     expect(all.dev).toMatch(/if: inputs\.mode == 'dev'/);
+    expect(all.prepare).toMatch(/if: inputs\.mode == 'dev'/);
     expect(yaml).toMatch(/^on:\n {2}workflow_dispatch:/m);
     expect(yaml).toMatch(/^ {4}inputs:\n(?:.*\n)*? {6}mission_id:/m);
     expect(yaml).not.toMatch(/^concurrency:/m);
@@ -137,8 +138,45 @@ describe('runner/ (dépôt qg-runner)', () => {
       const firstStep = job.split(/\n {6}- /)[1] ?? '';
       expect(firstStep).toMatch(/::add-mask::\$MISSION_TOKEN/);
     }
+    // Le job où Claude exécute du code ne voit jamais la clé de l'application GitHub.
+    expect(all.dev).not.toMatch(/QG_APP_PRIVATE_KEY|QG_APP_ID|create-github-app-token/);
+    expect(all.dev).toMatch(/needs: prepare/);
     // Le texte de la demande ne circule que par brief.json.
     expect(yaml).not.toMatch(/outputs\.(what|cahier)|\.what\b|\.cahier\b/);
+  });
+
+  it('removes the project .claude/ settings before Claude runs and keeps them out of the patch', () => {
+    const all = jobs(read(WORKFLOW));
+    for (const job of [all.triage, all.prepare]) {
+      expect(job).toMatch(/rm -rf \.claude \.mcp\.json/);
+      // La suppression a lieu après la récupération du projet, avant Claude.
+      const checkout = job.indexOf('repository: ${{');
+      const removal = job.indexOf('rm -rf .claude');
+      expect(checkout).toBeGreaterThan(-1);
+      expect(removal).toBeGreaterThan(checkout);
+    }
+    expect(all.triage.indexOf('rm -rf .claude')).toBeLessThan(all.triage.indexOf('uses: ./.qg-runner/claude'));
+    expect(all.dev).toMatch(/':\(exclude\)\.claude'/);
+    expect(all.dev).toMatch(/':\(exclude\)\.mcp\.json'/);
+  });
+
+  it('publish checks the patch before minting the write token', () => {
+    const publish = jobs(read(WORKFLOW)).publish;
+    const verify = publish.indexOf('id: verify');
+    const write = publish.indexOf('id: app_write');
+    expect(verify).toBeGreaterThan(-1);
+    expect(write).toBeGreaterThan(verify);
+    const step = publish.slice(verify, write);
+    expect(step).toMatch(/--numstat/);
+    expect(step).toMatch(/\.github\//);
+    expect(step).toMatch(/20000000/);
+    expect(step).toMatch(/binaire/);
+    // Dépôt et base revalidés dans publish.
+    expect(publish).toMatch(/\^\[0-9a-f\]\{40\}\$/);
+    expect(publish).toMatch(/owner: \$\{\{ steps\.guard\.outputs\.owner \}\}/);
+    expect(publish).toContain('Vérifications lancées pendant le développement (non garanties)');
+    // Budget unique pour les vérifications du dépôt.
+    expect(jobs(read(WORKFLOW)).dev).toMatch(/budget=600/);
   });
 
   it('only runner/.github/actions/claude/action.yml references anthropics/claude-code-action', () => {
