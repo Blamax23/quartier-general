@@ -103,18 +103,24 @@ interface MissionCardProps {
 
 function MissionCard({ m, project, projectName, isMaxime, nameOf, actions, navigate, onBack }: MissionCardProps) {
   const [busy, setBusy] = useState(false);
-  /** Action réussie : les boutons restent inactifs jusqu'au prochain changement d'état. */
-  const [done, setDone] = useState(false);
+  /**
+   * Nombre de changements d'état vus par la fiche ; une action réussie verrouille les boutons
+   * pour ce numéro-là, jusqu'au prochain changement d'état.
+   */
   const [seenState, setSeenState] = useState<MissionState>(m.state);
+  const [changes, setChanges] = useState(0);
   if (seenState !== m.state) {
     // ajustement pendant le rendu (motif React « état dérivé d'une prop »)
     setSeenState(m.state);
-    setDone(false);
+    setChanges((n) => n + 1);
   }
+  const [doneAt, setDoneAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const locked = busy || done;
+  const locked = busy || doneAt === changes;
   const run = async (call: () => Promise<ActionResult>) => {
     if (locked) return;
+    // l'état vu à l'appel : s'il a changé avant la réponse (même aller-retour), rien n'est verrouillé
+    const at = changes;
     setBusy(true);
     setError(null);
     let err: string | null;
@@ -125,7 +131,7 @@ function MissionCard({ m, project, projectName, isMaxime, nameOf, actions, navig
     }
     setBusy(false);
     setError(err);
-    if (!err) setDone(true);
+    if (!err) setDoneAt(at);
   };
 
   // projet inconnu du client : le serveur tranchera

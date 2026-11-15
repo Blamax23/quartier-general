@@ -299,6 +299,20 @@ describe("Missions UI", () => {
     expect(within(panel).getByRole("button", { name: "Relancer" })).toBeEnabled();
   });
 
+  it("a state round-trip during the call leaves the buttons unlocked", async () => {
+    const row = mission({ state: "echouee", what: "Mission ratée" });
+    const { actions, missions } = renderBar(MAXIME, [row]);
+    let resolve!: (r: ActionResult) => void;
+    actions.retryMission.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
+    const panel = openMission(/Mission ratée/);
+    fireEvent.click(within(panel).getByRole("button", { name: "Relancer" }));
+    // l'écho temps réel arrive avant la réponse de l'action : échouée → en cours → échouée
+    act(() => missions.applyMission({ ...row, state: "en_cours", last_activity_at: "2026-11-14T12:00:00Z" }));
+    act(() => missions.applyMission({ ...row, state: "echouee", last_activity_at: "2026-11-14T12:05:00Z" }));
+    await act(async () => resolve({ ok: true }));
+    expect(within(panel).getByRole("button", { name: "Relancer" })).toBeEnabled();
+  });
+
   it("a refused decision keeps the buttons enabled", async () => {
     const { actions } = renderBar(MAXIME, [mission()]);
     actions.decideMission.mockResolvedValueOnce({ ok: false, error: "Refusé par le serveur." });
@@ -338,22 +352,29 @@ describe("Missions UI", () => {
 
 /* ---------- Office : chargement, temps réel, relance de la file ---------- */
 
-function fakeMissionsClient(rows: MissionRow[]) {
+type ReadResult = { data: unknown[] | null; error: unknown };
+
+function fakeMissionsClient(rows: MissionRow[], deferProjects = false) {
   const channel = { on: vi.fn(() => channel), subscribe: vi.fn() };
   const db = { projects: PROJECTS };
   const limits: Record<string, number[]> = {};
+  /** Lectures de projets en attente (deferProjects) : à résoudre à la main, dans l'ordre voulu. */
+  const pendingProjects: ((data: ProjectRow[]) => void)[] = [];
   const from = vi.fn((table: string) => ({
     select: () => ({
       order: () => ({
-        limit: async (n: number) => {
+        limit: (n: number): Promise<ReadResult> => {
           (limits[table] ??= []).push(n);
-          return { data: table === "projects" ? db.projects : table === "missions" ? rows : [], error: null };
+          if (table === "projects" && deferProjects) {
+            return new Promise((r) => pendingProjects.push((data) => r({ data, error: null })));
+          }
+          return Promise.resolve({ data: table === "projects" ? db.projects : table === "missions" ? rows : [], error: null });
         },
       }),
     }),
   }));
   const client = { channel: vi.fn(() => channel), removeChannel: vi.fn(), from } as unknown as MissionsClient;
-  return { client, from, channel, db, limits };
+  return { client, from, channel, db, limits, pendingProjects };
 }
 
 const flush = () =>
@@ -361,10 +382,10 @@ const flush = () =>
     await new Promise((r) => setTimeout(r, 0));
   });
 
-function mountOffice(me: OfficeMe, rows: MissionRow[], strict = false) {
+function mountOffice(me: OfficeMe, rows: MissionRow[], strict = false, deferProjects = false) {
   const src = fakeSource();
   const actions = fakeActions();
-  const mc = fakeMissionsClient(rows);
+  const mc = fakeMissionsClient(rows, deferProjects);
   const deps: Partial<OfficeDeps> = {
     createRenderer: vi.fn(() => fakeRenderer()),
     buildWorld: vi.fn(() => fakeWorld()),
@@ -423,6 +444,26 @@ describe("Office missions", () => {
     await flush();
     expect(mc.limits.projects).toHaveLength(3);
     panel = screen.getByRole("region", { name: "Missions" });
+    fireEvent.click(within(panel).getByRole("button", { name: /classement en direct/ }));
+    expect(within(panel).getByRole("button", { name: "Go" })).toBeEnabled();
+  });
+
+  it("an older projects read finishing last does not overwrite a newer one", async () => {
+    const { mc } = mountOffice(MAXIME, [mission({ project_id: "site-studio" })], false, true);
+    await flush();
+    const linked = PROJECTS.map((p) => (p.id === "site-studio" ? { ...p, repo: "Blamax23/Studio" } : p));
+    await act(async () => mc.pendingProjects[0](PROJECTS));
+    // Missions puis Demander juste après : deux lectures se chevauchent
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
+    expect(mc.pendingProjects).toHaveLength(3);
+    // la plus récente répond d'abord (dépôt relié), l'ancienne ensuite (sans dépôt)
+    await act(async () => mc.pendingProjects[2](linked));
+    await act(async () => mc.pendingProjects[1](PROJECTS));
+    const options = within(screen.getByLabelText("Projet")).getAllByRole("option").map((o) => o.textContent);
+    expect(options).toContain("Site du studio");
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    const panel = screen.getByRole("region", { name: "Missions" });
     fireEvent.click(within(panel).getByRole("button", { name: /classement en direct/ }));
     expect(within(panel).getByRole("button", { name: "Go" })).toBeEnabled();
   });

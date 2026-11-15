@@ -111,6 +111,8 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
   const kicked = useRef(false);
   /** Montage courant des missions : une lecture de projets d'un montage défait est ignorée. */
   const missionsLink = useRef<{ client: MissionsClient } | null>(null);
+  /** Numéro de la dernière lecture de projets lancée : seule sa réponse est retenue. */
+  const projectsSeq = useRef(0);
   /** Logos des badges : chargés une seule fois par montage (le mode strict remonte l'effet du moteur). */
   const logosRef = useRef<((id: ToolId) => CanvasImageSource | null) | null>(null);
   const popTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -227,11 +229,13 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
 
   /* ---- missions : projets, 50 dernières missions, temps réel, relance de la file ---- */
   const readProjects = useCallback((link: { client: MissionsClient }) => {
+    const seq = ++projectsSeq.current;
     Promise.resolve(
       link.client.from("projects").select("id, name, repo, default_branch").order("name", { ascending: true }).limit(PROJECTS_MAX),
     ).then(
       ({ data, error }) => {
-        if (missionsLink.current !== link) return;
+        // montage défait, ou lecture plus récente lancée entre-temps (réponses dans le désordre)
+        if (missionsLink.current !== link || seq !== projectsSeq.current) return;
         if (error) console.warn("[QG] projets : lecture impossible", error);
         else setProjects((data ?? []) as ProjectRow[]);
       },
