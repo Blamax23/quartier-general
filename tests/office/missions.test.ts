@@ -309,6 +309,57 @@ describe('subscribeMissions', () => {
     expect(store.applyEvent).toHaveBeenCalledWith(event());
   });
 
+  it('ignores refused payloads (errors, empty row) with a single warning', () => {
+    const f = fakeClient();
+    const store = { applyMission: vi.fn(), applyEvent: vi.fn() } as any;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    subscribeMissions(f.client, store, { doc: null });
+    const fireRaw = (table: string, event: string, p: any) =>
+      f.channel.on.mock.calls
+        .filter((c: any[]) => c[1].table === table && c[1].event === event)
+        .forEach((c: any[]) => c[2](p));
+    const refused = { table: 'missions', type: 'INSERT', record: {}, columns: [], errors: ['Error 401: Unauthorized'], new: {} };
+    expect(() => fireRaw('missions', 'INSERT', refused)).not.toThrow();
+    fireRaw('missions', 'UPDATE', { new: { state: 'en_cours' } });
+    fireRaw('mission_events', 'INSERT', { ...refused, table: 'mission_events' });
+    fireRaw('missions', 'INSERT', { new: mission(), errors: ['Error 401: Unauthorized'] });
+    expect(store.applyMission).not.toHaveBeenCalled();
+    expect(store.applyEvent).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    fireRaw('missions', 'INSERT', { new: mission(), errors: null });
+    expect(store.applyMission).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('does not crash the real store on an empty row', () => {
+    const f = fakeClient();
+    const store = createMissionsStore({ me: maxime, getName: (id) => id, playChain: vi.fn(), pushEvent: vi.fn() });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    subscribeMissions(f.client, store, { doc: null });
+    expect(() => f.fire('missions', 'INSERT', {})).not.toThrow();
+    expect(store.list()).toEqual([]);
+    warn.mockRestore();
+  });
+
+  it('authorizes the realtime socket with the session token before joining', async () => {
+    const f = fakeClient();
+    const order: string[] = [];
+    f.channel.subscribe.mockImplementation(() => {
+      order.push('subscribe');
+      return f.channel;
+    });
+    const client: any = {
+      ...f.client,
+      auth: { getSession: vi.fn(async () => ({ data: { session: { access_token: 'jwt-adrien' } } })) },
+      realtime: { setAuth: vi.fn(async (t: string) => void order.push(`setAuth:${t}`)) },
+    };
+    const store = { applyMission: vi.fn(), applyEvent: vi.fn() } as any;
+    subscribeMissions(client, store, { doc: null });
+    expect(f.channel.subscribe).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(f.channel.subscribe).toHaveBeenCalled());
+    expect(order).toEqual(['setAuth:jwt-adrien', 'subscribe']);
+  });
+
   it('on reconnect, re-reads the last 50 missions through applyMission', async () => {
     const rows = [mission(), mission()];
     const f = fakeClient(rows);

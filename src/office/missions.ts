@@ -2,7 +2,7 @@ import { AGENTS, type AgentId } from '@/data/agents';
 import { reportSchema, type LeadId, type MissionEventRow, type MissionRow, type MissionState } from '@/data/missions';
 import type { ChainStep } from '@/sim/simulation';
 import type { OfficeEvent } from '@/sim/types';
-import type { RealtimeClient } from './customization';
+import { joinWhenAuthorized, payloadGuard, type RealtimeClient } from './customization';
 import type { OfficeMe } from './store';
 
 export interface MissionsStoreOptions {
@@ -165,14 +165,15 @@ export function subscribeMissions(
   opts: MissionsRealtimeOptions = {},
 ): () => void {
   const channel = client.channel('qg-missions');
+  const usable = payloadGuard('qg-missions');
   let closed = false;
   for (const event of ['INSERT', 'UPDATE']) {
     channel.on('postgres_changes', { event, schema: 'public', table: 'missions' }, (p) => {
-      if (p.new && !closed) store.applyMission(p.new as unknown as MissionRow);
+      if (!closed && usable(p, 'id')) store.applyMission(p.new as unknown as MissionRow);
     });
   }
   channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mission_events' }, (p) => {
-    if (p.new && !closed) store.applyEvent(p.new as unknown as MissionEventRow);
+    if (!closed && usable(p, 'id')) store.applyEvent(p.new as unknown as MissionEventRow);
   });
 
   let running = false;
@@ -205,12 +206,17 @@ export function subscribeMissions(
   };
 
   let subscribedOnce = false;
-  channel.subscribe((status) => {
-    if (status !== 'SUBSCRIBED') return;
-    // le premier abonnement suit le rendu serveur ; les suivants sont des reconnexions
-    if (subscribedOnce) void catchUp();
-    subscribedOnce = true;
-  });
+  joinWhenAuthorized(
+    client,
+    () =>
+      channel.subscribe((status) => {
+        if (status !== 'SUBSCRIBED') return;
+        // le premier abonnement suit le rendu serveur ; les suivants sont des reconnexions
+        if (subscribedOnce) void catchUp();
+        subscribedOnce = true;
+      }),
+    () => closed,
+  );
 
   const doc = opts.doc === undefined ? (typeof document === 'undefined' ? null : document) : opts.doc;
   const onVisible = () => {
