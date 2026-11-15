@@ -119,6 +119,47 @@ describe('patchTouchesGithub (correctifs réels)', () => {
   });
 });
 
+describe('correctifs en fins de ligne CRLF', () => {
+  const crlf = (patch: string) => patch.replace(/\n/g, '\r\n');
+
+  it('refuse un ajout sous .github/ en CRLF', () => {
+    const patch = crlf(makePatch({ 'a.txt': 'a\n' }, (r) => write(r, '.github/x', 'x\n')));
+    expect(patch).toContain('diff --git a/.github/x b/.github/x\r\n');
+    expect(patchPaths(patch)).toContain('.github/x');
+    expect(patchPaths(patch).some((p) => p.includes('\r'))).toBe(false);
+    expect(patchTouchesGithub(patch)).toBe(true);
+    expect(checkPatch(patch)).toMatch(/\.github/);
+  });
+
+  it('refuse un renommage hors de .github/ en CRLF', () => {
+    const patch = crlf(makePatch({ '.github/CODEOWNERS': owners }, (r) => move(r, '.github/CODEOWNERS', 'owners')));
+    expect(patch).toContain('rename from .github/CODEOWNERS\r\n');
+    expect(patchTouchesGithub(patch)).toBe(true);
+    expect(checkPatch(patch)).toMatch(/\.github/);
+  });
+
+  it('refuse un chemin entre guillemets en CRLF', () => {
+    const patch = crlf(makePatch({ 'a.txt': 'a\n' }, (r) => write(r, '.github/mon "x" é.yml', 'x\n')));
+    expect(patchPaths(patch)).toContain('.github/mon "x" é.yml');
+    expect(patchTouchesGithub(patch)).toBe(true);
+  });
+
+  it('refuse un marqueur binaire en CRLF', () => {
+    const patch = crlf(makePatch({ 'a.txt': 'a\n' }, (r) => writeFileSync(join(r, 'img.bin'), Buffer.from([0, 1, 2, 255]))));
+    expect(patch).toContain('GIT binary patch\r\n');
+    expect(checkPatch(patch)).toMatch(/binaire/);
+    expect(checkPatch('diff --git a/x b/x\r\nBinary files a/x and b/x differ\r\n')).toMatch(/binaire/);
+    // Retours chariot isolés aussi.
+    expect(checkPatch('diff --git a/x b/x\rGIT binary patch\r')).toMatch(/binaire/);
+  });
+
+  it('un correctif CRLF ordinaire reste accepté', () => {
+    const patch = crlf(makePatch({ 'src/a.ts': 'a\n' }, (r) => write(r, 'src/a.ts', 'b\n')));
+    expect(patchPaths(patch)).toContain('src/a.ts');
+    expect(checkPatch(patch)).toBeNull();
+  });
+});
+
 describe('checkPatch', () => {
   it('refuse les fichiers binaires', () => {
     const patch = makePatch({ 'a.txt': 'a\n' }, (r) => writeFileSync(join(r, 'img.bin'), Buffer.from([0, 1, 2, 255])));

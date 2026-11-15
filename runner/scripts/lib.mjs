@@ -290,15 +290,20 @@ function diffGitPaths(rest) {
 export function patchPaths(text) {
   const paths = new Set();
   const add = (path, strip) => {
+    path = String(path ?? '').replace(/\r+$/, '');
     if (!path || path === '/dev/null') return;
     paths.add(path);
     if (strip) paths.add(stripComponent(path));
   };
-  for (const line of String(text).split('\n')) {
+  // Fins de ligne CRLF ou CR : on lit les deux découpes (LF seul, et CRLF/CR), pour ne rien manquer.
+  const source = String(text);
+  const lines = new Set([...source.split('\n'), ...source.split(/\r\n|\r|\n/)]);
+  for (const raw of lines) {
+    const line = raw.replace(/\r+$/, '');
     let m;
-    if ((m = /^diff --git (.*)$/.exec(line))) diffGitPaths(m[1]).forEach((p) => add(p, true));
-    else if ((m = /^(?:rename|copy) (?:from|to) (.*)$/.exec(line))) add(headerPath(m[1]), false);
-    else if ((m = /^(?:---|\+\+\+) (.*)$/.exec(line))) add(headerPath(m[1]), true);
+    if ((m = /^diff --git ([\s\S]*)$/.exec(line))) diffGitPaths(m[1]).forEach((p) => add(p, true));
+    else if ((m = /^(?:rename|copy) (?:from|to) ([\s\S]*)$/.exec(line))) add(headerPath(m[1]), false);
+    else if ((m = /^(?:---|\+\+\+) ([\s\S]*)$/.exec(line))) add(headerPath(m[1]), true);
   }
   return [...paths];
 }
@@ -318,7 +323,7 @@ export function checkPatch(text) {
   const patch = String(text);
   if (Buffer.byteLength(patch, 'utf8') > PATCH_MAX_BYTES) return 'Correctif refusé : il dépasse 20 Mo.';
   if (patchTouchesGithub(patch)) return 'Correctif refusé : il touche le dossier .github/ du projet.';
-  if (/^(?:GIT binary patch|Binary files .* differ)$/m.test(patch)) return 'Correctif refusé : il contient des fichiers binaires.';
+  if (/^(?:GIT binary patch|Binary files [\s\S]*? differ)$/m.test(patch.replace(/\r\n?/g, '\n'))) return 'Correctif refusé : il contient des fichiers binaires.';
   return null;
 }
 

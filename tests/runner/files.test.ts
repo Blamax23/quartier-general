@@ -181,6 +181,9 @@ describe('runner/ (dépôt qg-runner)', () => {
     // Jamais de `timeout 0` : budget épuisé = script sauté.
     expect(dev).toMatch(/budget dépassé/);
     expect(dev).toMatch(/-le 0/);
+    // Chaque appel à timeout passe par une variable vérifiée > 0, installation comprise.
+    expect(dev).not.toMatch(/timeout "\$\(left\)"/);
+    for (const m of dev.matchAll(/timeout "\$(\w+)"/g)) expect(dev).toContain(`[ "$${m[1]}" -le 0 ]`);
   });
 
   it('only runner/.github/actions/claude/action.yml references anthropics/claude-code-action', () => {
