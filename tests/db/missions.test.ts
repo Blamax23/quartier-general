@@ -462,6 +462,39 @@ describe("missions", () => {
     expect((await row(fresh.id)).state).toBe("demandee");
   });
 
+  it("sweep of a stale demandee sets a lead (lea): Maxime's Go then claims it", async () => {
+    const m = await create("adrien", "Tri jamais arrivé, puis Go");
+    const ago = new Date(Date.now() - 31 * 60_000).toISOString();
+    expect((await admin.from("missions").update({ last_activity_at: ago }).eq("id", m.id)).error).toBeNull();
+    expect((await admin.rpc("mission_sweep")).error).toBeNull();
+    const swept = await row(m.id);
+    expect(swept.state).toBe("en_attente_maxime");
+    expect(swept.lead).toBe("lea");
+    const go = await clients.maxime.rpc("mission_decide", { p_id: m.id, p_go: true });
+    expect(go.error).toBeNull();
+    expect(go.data).toHaveLength(1);
+    expect(go.data![0].id).toBe(m.id);
+    const r = await row(m.id);
+    expect(r.state).toBe("en_cours");
+    expect(r.lead).not.toBeNull();
+  });
+
+  it("retry of an echouee mission with a size but no lead → back to triage (demandee, mode triage)", async () => {
+    const m = await create("adrien", "Taille sans lead");
+    const upd = await admin
+      .from("missions")
+      .update({ state: "echouee", size: "petite", lead: null, finished_at: new Date().toISOString() })
+      .eq("id", m.id);
+    expect(upd.error).toBeNull();
+    const ok = await clients.maxime.rpc("mission_retry", { p_id: m.id });
+    expect(ok.error).toBeNull();
+    expect(ok.data).toHaveLength(1);
+    expect(ok.data![0]).toMatchObject({ id: m.id, mode: "triage" });
+    const r = await row(m.id);
+    expect(r.state).toBe("demandee");
+    expect(r.finished_at).toBeNull();
+  });
+
   it("event: only on demandee or en_cours, known agent, text 1..200 (P0001)", async () => {
     const m = await create("adrien", "Événements");
     const ev = (p: { token?: string; agent?: string | null; text?: string | null }) =>

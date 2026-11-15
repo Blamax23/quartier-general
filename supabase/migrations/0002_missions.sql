@@ -243,7 +243,7 @@ begin
 end;
 $$;
 
--- Relance : une mission jamais triée (size nul) repart au tri (mode 'triage', jeton tourné) ;
+-- Relance : une mission jamais triée (size ou lead nul) repart au tri (mode 'triage', jeton tourné) ;
 -- sinon elle repasse acceptee et la file du dépôt est relancée (mode 'dev').
 create function public.mission_retry(p_id uuid)
 returns table (id uuid, token text, mode text)
@@ -253,12 +253,13 @@ declare
   acc public.accounts%rowtype := public._mission_account();
   v_state text;
   v_size text;
+  v_lead text;
   v_repo text;
 begin
   if acc.agent_id <> 'maxime' then
     raise exception 'Seul Maxime peut relancer.' using errcode = '42501';
   end if;
-  select m.state, m.size, p.repo into v_state, v_size, v_repo
+  select m.state, m.size, m.lead, p.repo into v_state, v_size, v_lead, v_repo
   from public.missions m join public.projects p on p.id = m.project_id
   where m.id = p_id
   for update of m;
@@ -268,7 +269,8 @@ begin
   if v_state <> 'echouee' then
     raise exception 'Seule une mission échouée peut être relancée.' using errcode = 'P0001';
   end if;
-  if v_size is null then
+  -- Sans taille ou sans lead (défense en profondeur), la mission repart au tri.
+  if v_size is null or v_lead is null then
     update public.missions m
     set state = 'demandee', started_at = null, finished_at = null, report = null, report_short = null,
         last_activity_at = now()
@@ -349,7 +351,8 @@ begin
     'project', jsonb_build_object('id', p.id, 'name', p.name, 'repo', p.repo, 'default_branch', p.default_branch),
     'size', m.size,
     'lead', m.lead,
-    'cahier', m.cahier
+    'cahier', m.cahier,
+    'triage_reason', m.triage_reason
   ) into v
   from public.missions m join public.projects p on p.id = m.project_id
   where m.id = p_id;
@@ -467,6 +470,7 @@ begin
 
   update public.missions m
   set state = 'en_attente_maxime', size = 'grosse', triage_reason = 'tri impossible',
+      lead = coalesce(m.lead, 'lea'), -- même repli que TRIAGE_FALLBACK du runner : un Go doit avoir un lead
       last_activity_at = now()
   where m.state = 'demandee' and m.last_activity_at < now() - interval '30 minutes';
 end;
