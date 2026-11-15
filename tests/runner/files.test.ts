@@ -1,0 +1,170 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const ROOT = join(__dirname, '..', '..');
+const RUNNER = join(ROOT, 'runner');
+const WORKFLOW = join(RUNNER, '.github', 'workflows', 'mission.yml');
+const CLAUDE_ACTION = join(RUNNER, '.github', 'actions', 'claude', 'action.yml');
+
+const REQUIRED = [
+  '.github/workflows/mission.yml',
+  '.github/actions/claude/action.yml',
+  'agents/maxime.md',
+  'agents/lea.md',
+  'agents/noah.md',
+  'agents/jules.md',
+  'README.md',
+  'scripts/qg.mjs',
+  'scripts/lib.mjs',
+];
+
+function walk(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    return statSync(path).isDirectory() ? walk(path) : [path];
+  });
+}
+
+const read = (path: string) => readFileSync(path, 'utf8');
+
+/** Jobs de premier niveau sous `jobs:` (indentation de 2 espaces), texte brut de chacun. */
+function jobs(yaml: string): Record<string, string> {
+  const body = yaml.slice(yaml.indexOf('\njobs:\n') + 1);
+  const out: Record<string, string> = {};
+  let name = '';
+  for (const line of body.split('\n').slice(1)) {
+    const m = /^ {2}([a-z_-]+):\s*$/.exec(line);
+    if (m) name = m[1];
+    if (name) out[name] = `${out[name] ?? ''}${line}\n`;
+  }
+  return out;
+}
+
+/** Contenu des blocs `run: |` (lignes plus indentées que la clé). */
+function runBlocks(yaml: string): string[] {
+  const lines = yaml.split('\n');
+  const blocks: string[] = [];
+  lines.forEach((line, i) => {
+    const m = /^(\s*)(?:- )?run:\s*(.*)$/.exec(line);
+    if (!m) return;
+    if (!m[2].startsWith('|') && !m[2].startsWith('>')) {
+      blocks.push(m[2]);
+      return;
+    }
+    const indent = m[1].length;
+    const block: string[] = [];
+    for (const next of lines.slice(i + 1)) {
+      if (next.trim() && next.length - next.trimStart().length <= indent) break;
+      block.push(next);
+    }
+    blocks.push(block.join('\n'));
+  });
+  return blocks;
+}
+
+describe('runner/ (dépôt qg-runner)', () => {
+  it('runner files exist; no secret value in runner/ (only ${{ secrets.* }} references)', () => {
+    for (const file of REQUIRED) expect(statSync(join(RUNNER, file)).isFile(), file).toBe(true);
+
+    const files = [...walk(RUNNER), join(ROOT, 'README.md')];
+    const secretPatterns = [
+      /gh[pousr]_[A-Za-z0-9]{20,}/,
+      /github_pat_[A-Za-z0-9_]{20,}/,
+      /sk-ant-[A-Za-z0-9_-]{10,}/,
+      /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+      /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./,
+      /sbp_[A-Za-z0-9]{20,}/,
+      /service_role\s*[:=]\s*\S{20,}/,
+    ];
+    for (const file of files) {
+      const text = read(file);
+      for (const pattern of secretPatterns) expect(pattern.test(text), `${relative(ROOT, file)} ${pattern}`).toBe(false);
+      for (const m of text.matchAll(/secrets\.[A-Za-z_]+/g)) {
+        const at = m.index ?? 0;
+        const before = text.slice(Math.max(0, at - 8), at);
+        // Toute mention de secrets.X dans un YAML est une référence `${{ secrets.X }}`.
+        if (file.endsWith('.yml')) expect(before, `${relative(ROOT, file)} ${m[0]}`).toMatch(/\$\{\{\s*$/);
+      }
+    }
+
+    // Les secrets attendus sont référencés, et uniquement eux.
+    const yaml = read(WORKFLOW);
+    const names = new Set([...yaml.matchAll(/\$\{\{\s*secrets\.([A-Z_]+)\s*\}\}/g)].map((m) => m[1]));
+    expect([...names].sort()).toEqual(
+      ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'QG_APP_ID', 'QG_APP_PRIVATE_KEY', 'SUPABASE_ANON_KEY', 'SUPABASE_URL'].sort(),
+    );
+    expect(read(CLAUDE_ACTION)).not.toMatch(/secrets\./);
+  });
+
+  it('mission.yml has timeout-minutes 10 (triage) and 45 (dev) and never pushes to the default branch', () => {
+    const yaml = read(WORKFLOW);
+    const all = jobs(yaml);
+    expect(Object.keys(all).sort()).toEqual(['dev', 'publish', 'triage']);
+    expect(all.triage).toMatch(/^ {4}timeout-minutes: 10$/m);
+    expect(all.dev).toMatch(/^ {4}timeout-minutes: 45$/m);
+    expect(all.triage).toMatch(/if: inputs\.mode == 'triage'/);
+    expect(all.dev).toMatch(/if: inputs\.mode == 'dev'/);
+    expect(yaml).toMatch(/^on:\n {2}workflow_dispatch:/m);
+    expect(yaml).toMatch(/^ {4}inputs:\n(?:.*\n)*? {6}mission_id:/m);
+    expect(yaml).not.toMatch(/^concurrency:/m);
+
+    // Pas de push ailleurs que sur la branche de la mission, jamais sur la branche par défaut.
+    const pushes = yaml.split('\n').filter((line) => /\bgit\b.*\bpush\b/.test(line));
+    expect(pushes.length).toBeGreaterThan(0);
+    for (const line of pushes) {
+      expect(line).toMatch(/"refs\/heads\/\$BRANCH:refs\/heads\/\$BRANCH"|"HEAD:refs\/heads\/\$BRANCH"/);
+      expect(line).not.toMatch(/DEFAULT_BRANCH|\bmain\b|\bmaster\b/);
+    }
+    // Garde explicite : la branche de travail n'est jamais la branche par défaut.
+    expect(yaml).toMatch(/\[ "\$BRANCH" = "\$DEFAULT_BRANCH" \]/);
+    expect(yaml).toMatch(/gh pr create[^\n]*--base "\$DEFAULT_BRANCH"/);
+    // Claude ne pousse pas lui-même.
+    expect(yaml).not.toMatch(/Bash\(git push/);
+
+    // Rattrapage en cas d'échec ou d'annulation.
+    expect(all.triage).toMatch(/if: failure\(\) \|\| cancelled\(\)/);
+    expect(all.triage).toMatch(/qg\.mjs" triage \/dev\/null/);
+    expect(all.publish).toMatch(/if: failure\(\) \|\| cancelled\(\)/);
+    expect(all.publish).toMatch(/qg\.mjs" finish fail/);
+
+    // Aucune expression GitHub dans les scripts shell : tout passe par env:.
+    for (const block of runBlocks(yaml)) expect(block).not.toMatch(/\$\{\{/);
+    for (const block of runBlocks(read(CLAUDE_ACTION))) expect(block).not.toMatch(/\$\{\{/);
+    // Le jeton de mission n'est lu qu'à travers env: et masqué en premier.
+    expect(yaml).toMatch(/MISSION_TOKEN: \$\{\{ inputs\.token \}\}/);
+    for (const job of Object.values(all)) {
+      const firstStep = job.split(/\n {6}- /)[1] ?? '';
+      expect(firstStep).toMatch(/::add-mask::\$MISSION_TOKEN/);
+    }
+    // Le texte de la demande ne circule que par brief.json.
+    expect(yaml).not.toMatch(/outputs\.(what|cahier)|\.what\b|\.cahier\b/);
+  });
+
+  it('only runner/.github/actions/claude/action.yml references anthropics/claude-code-action', () => {
+    const users = walk(RUNNER).filter((file) => read(file).includes('anthropics/claude-code-action'));
+    expect(users.map((file) => relative(RUNNER, file))).toEqual([join('.github', 'actions', 'claude', 'action.yml')]);
+    const action = read(CLAUDE_ACTION);
+    expect(action).toMatch(/using: composite/);
+    expect(action).toMatch(/uses: anthropics\/claude-code-action@v1/);
+    expect(action).toMatch(/claude_code_oauth_token: /);
+    expect(action).toMatch(/--max-turns/);
+    expect(action).toMatch(/--allowedTools/);
+  });
+
+  it('agent personas are in French and state their contract', () => {
+    const maxime = read(join(RUNNER, 'agents', 'maxime.md'));
+    expect(maxime).toMatch(/[Dd]ans le doute : grosse/);
+    expect(maxime).toMatch(/donnée/);
+    for (const word of ['migration', 'authentification', 'paiement', 'dépendance', 'plusieurs écrans', 'sans dépôt']) {
+      expect(maxime).toContain(word);
+    }
+    for (const key of ['"size"', '"lead"', '"reason"', '"cahier"']) expect(maxime).toContain(key);
+    for (const name of ['lea', 'noah', 'jules']) {
+      const text = read(join(RUNNER, 'agents', `${name}.md`));
+      for (const key of ['summary', 'files', 'to_verify', 'failure']) expect(text, `${name} ${key}`).toContain(key);
+      expect(text).toMatch(/branche par défaut/);
+      expect(text).toMatch(/\(QG\) : /);
+    }
+  });
+});

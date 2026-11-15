@@ -1,0 +1,100 @@
+name: Claude Code (QG)
+description: >-
+  Seul point d'appel de Claude Code dans qg-runner. L'authentification se décide ici :
+  clé API si `api_key` est fournie, sinon jeton d'abonnement (`claude setup-token`).
+  Claude travaille toujours dans $GITHUB_WORKSPACE (contrainte de l'action officielle) ;
+  `extra_dir` ajoute un dossier lisible (et modifiable en mode acceptEdits).
+
+inputs:
+  prompt:
+    description: Consigne donnée à Claude (texte de confiance uniquement ; la demande passe par brief.json).
+    required: true
+  allowed_tools:
+    description: Outils autorisés, séparés par des virgules (ex. Read,Grep,Glob).
+    required: true
+  max_turns:
+    description: Nombre maximal de tours.
+    required: false
+    default: '30'
+  permission_mode:
+    description: Mode de permission de Claude Code (default = seuls les outils autorisés ; acceptEdits = modifications de fichiers en plus).
+    required: false
+    default: default
+  extra_dir:
+    description: Dossier supplémentaire accessible à Claude (--add-dir), ex. le dossier de travail QG.
+    required: true
+  github_token:
+    description: Jeton GitHub donné à l'action (lecture seule sur le dépôt du projet).
+    required: true
+  oauth_token:
+    description: Jeton d'abonnement Claude (secret CLAUDE_CODE_OAUTH_TOKEN).
+    required: false
+    default: ''
+  api_key:
+    description: Clé API Anthropic (secret ANTHROPIC_API_KEY) ; prioritaire sur le jeton d'abonnement si elle est fournie.
+    required: false
+    default: ''
+
+outputs:
+  conclusion:
+    description: success ou failure.
+    value: ${{ steps.claude.outputs.conclusion }}
+  execution_file:
+    description: Journal d'exécution JSON de l'action (liste des messages).
+    value: ${{ steps.claude.outputs.execution_file }}
+  result_file:
+    description: Fichier texte contenant la réponse finale de Claude.
+    value: ${{ steps.result.outputs.result_file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Claude Code
+      id: claude
+      uses: anthropics/claude-code-action@v1
+      env:
+        # Retire au mieux les secrets de l'environnement des commandes lancées par Claude.
+        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+      with:
+        prompt: ${{ inputs.prompt }}
+        anthropic_api_key: ${{ inputs.api_key }}
+        claude_code_oauth_token: ${{ inputs.api_key == '' && inputs.oauth_token || '' }}
+        github_token: ${{ inputs.github_token }}
+        # Les relances de la file (qg.mjs next) sont déclenchées par github-actions[bot].
+        allowed_bots: github-actions
+        display_report: 'false'
+        show_full_output: 'false'
+        claude_args: >-
+          --max-turns ${{ inputs.max_turns }}
+          --permission-mode ${{ inputs.permission_mode }}
+          --add-dir ${{ inputs.extra_dir }}
+          --allowedTools "${{ inputs.allowed_tools }}"
+          --disallowedTools "WebFetch,WebSearch"
+
+    - name: Réponse finale de Claude
+      id: result
+      shell: bash
+      env:
+        EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+      run: |
+        out="$RUNNER_TEMP/claude-result.txt"
+        node - "$EXECUTION_FILE" "$out" <<'NODE'
+        const fs = require('node:fs');
+        const [file, out] = process.argv.slice(2);
+        let messages = [];
+        try {
+          messages = JSON.parse(fs.readFileSync(file, 'utf8'));
+        } catch {
+          messages = [];
+        }
+        if (!Array.isArray(messages)) messages = [];
+        // Réponse finale = message « result » ; à défaut, dernier texte de l'assistant.
+        const result = [...messages].reverse().find((m) => m && m.type === 'result' && typeof m.result === 'string');
+        let text = result ? result.result : '';
+        if (!text) {
+          const last = [...messages].reverse().find((m) => m && m.type === 'assistant' && Array.isArray(m.message?.content));
+          text = last ? last.message.content.filter((c) => c && c.type === 'text').map((c) => c.text).join('\n') : '';
+        }
+        fs.writeFileSync(out, text);
+        NODE
+        echo "result_file=$out" >> "$GITHUB_OUTPUT"

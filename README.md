@@ -83,3 +83,29 @@ Le build télécharge la police Silkscreen depuis Google Fonts : Vercel doit avo
 - [ ] Modifier son avatar et l'enregistrer ; le nouvel avatar apparaît sur l'autre compte **sans recharger**.
 - [ ] Ouvrir un logiciel et le connecter / déconnecter (connexion factice) ; l'état change sur l'autre compte **sans recharger**.
 - [ ] Laisser un onglet en arrière-plan quelques minutes, faire un changement depuis l'autre compte, revenir : l'onglet se met à jour tout seul.
+
+## Missions réelles
+
+« Demander une fonctionnalité » lance un vrai travail : l'agent de Maxime trie la demande, puis Léa, Noah ou Jules la développent avec Claude Code dans GitHub Actions et ouvrent une PR sur le dépôt du projet. Le moteur vit dans `runner/`, poussé tel quel dans le dépôt privé `Blamax23/qg-runner`. Le pas-à-pas détaillé est dans [`runner/README.md`](runner/README.md) ; en résumé :
+
+1. **Supabase hébergé** : second compte et projet, `npx supabase link --project-ref <ref>` puis `npx supabase db push`, vérifie `pg_cron` (Database → Extensions), puis crée les deux comptes avec `scripts/create-account.mjs` en exportant `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` du projet hébergé dans ton terminal seulement.
+2. **Dépôt `qg-runner`** : crée-le en privé (branche `main`), copie le contenu de `runner/` à sa racine et pousse.
+3. **Application GitHub « QG »** : permissions Contents (écriture), Pull requests (écriture), Deployments (lecture), sans « Workflows » ni webhook ; installe-la sur `qg-runner` et `ARWebsite`. Note l'App ID et génère une clé privée.
+4. **Jeton Claude** : `claude setup-token`.
+5. **Secrets GitHub de `qg-runner`** : `CLAUDE_CODE_OAUTH_TOKEN`, `QG_APP_ID`, `QG_APP_PRIVATE_KEY`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` (facultatif : `ANTHROPIC_API_KEY` pour passer à une clé API). Jamais de `service_role`.
+6. **Variables Vercel** : `QG_GITHUB_DISPATCH_TOKEN` (jeton *fine-grained* limité à `qg-runner`, permission Actions en écriture) et `QG_RUNNER_REPO` = `Blamax23/qg-runner`, puis redéploie.
+7. **Protège `main` sur `ARWebsite`** (ruleset sur la branche par défaut : PR obligatoire, pas de force push, pas de suppression). Le workflow ne pousse jamais sur la branche par défaut, mais la règle reste une sécurité de plus.
+
+**Relier un dépôt au Site du studio** : crée le dépôt, installe l'application « QG » dessus, puis dans le Studio Supabase (SQL Editor) :
+
+```sql
+update public.projects set repo = 'Blamax23/<nom-du-depot>', default_branch = 'main' where id = 'site-studio';
+```
+
+### Vérification manuelle des missions
+
+- [ ] Petite demande sur Adrille Rallye → runs `triage` puis `dev` dans `qg-runner`, PR « Léa (QG) : … » vers `main` avec le compte rendu, mission « terminée ».
+- [ ] Grosse demande → question à Maxime (classement, raison, cahier) ; « Go » → PR.
+- [ ] Grosse demande refusée → mission « refusée », aucun run `dev`.
+- [ ] Run `dev` annulé dans Actions → mission « échouée » avec compte rendu ; « Relancer » → nouveau run.
+- [ ] Demande sur Site du studio → « Go » grisé tant qu'aucun dépôt n'est relié.
