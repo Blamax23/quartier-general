@@ -423,3 +423,44 @@ describe('run (qg.mjs)', () => {
     expect(await run(['brief'], noEnv.d)).not.toBe(0);
   });
 });
+
+describe('review fixes', () => {
+  it('R6: finish ok without report.json keeps ok only with a valid PR URL', async () => {
+    const call = async (argv: string[]) => {
+      const fetchFn = vi.fn(async () => jsonResponse(200, []));
+      const { d } = deps({ fetchFn });
+      expect(await run(argv, d)).toBe(0);
+      return JSON.parse((fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    };
+    const withPr = await call(['finish', 'ok', '7', 'https://github.com/o/r/pull/7']);
+    expect(withPr.p_ok).toBe(true);
+    expect(withPr.p_report.failure).toBe('compte rendu absent');
+    const noPr = await call(['finish', 'ok']);
+    expect(noPr.p_ok).toBe(false);
+    expect(noPr.p_report.failure).toBe('compte rendu absent');
+    const badPr = await call(['finish', 'ok', '7', 'http://evil/x']);
+    expect(badPr.p_ok).toBe(false);
+    expect(readReport('/none', 0, memFs(), () => 0).missing).toBe(true);
+  });
+
+  it('replaces lone surrogates with « � »', () => {
+    expect(eventArgs('m', 't', 'lea', 'a\uD800b\uDC00c').p_text).toBe('a�b�c');
+    expect(parseTriage('{"size":"petite","lead":"lea","reason":"x\\ud800","cahier":""}').reason).toBe('x�');
+  });
+
+  it('parseTriage stays fast on pathological input (capped at 200000 characters)', () => {
+    const t0 = Date.now();
+    expect(parseTriage('{'.repeat(1_000_000)).reason).toBe('tri impossible');
+    expect(parseTriage('{"a":"'.repeat(100_000)).reason).toBe('tri impossible');
+    expect(Date.now() - t0).toBeLessThan(3000);
+    const late = ' '.repeat(200_001) + '{"size":"petite","lead":"lea"}';
+    expect(parseTriage(late).reason).toBe('tri impossible');
+  });
+
+  it('parseTriage skips envelopes without size and lead', () => {
+    const text = '{"type":"system","session":"x"}\n{"size":"correction","lead":"jules","reason":"r","cahier":"c"}';
+    expect(parseTriage(text)).toEqual({ size: 'correction', lead: 'jules', reason: 'r', cahier: 'c' });
+    expect(parseTriage('{"type":"system"}').reason).toBe('tri impossible');
+    expect(parseTriage('{"type":"x"} {"size":"enorme","lead":"lea"}').reason).toBe('tri impossible');
+  });
+});

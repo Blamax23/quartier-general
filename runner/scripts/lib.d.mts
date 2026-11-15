@@ -60,7 +60,7 @@ export declare function readReport(
   startedAt: number,
   fs: Pick<RunnerFs, 'readFileSync'>,
   now?: () => number,
-): { report: RunnerReport; short: string };
+): { report: RunnerReport; short: string; missing: boolean };
 export declare function finishArgs(
   id: string,
   token: string,

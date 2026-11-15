@@ -23,10 +23,13 @@ export const LIMITS = {
 
 const TRIAGE_FALLBACK = { size: 'grosse', lead: 'lea', reason: 'tri impossible', cahier: '' };
 const MISSING_REPORT = 'compte rendu absent';
+/** Bornes du balayage du tri : texte lu et caractères parcourus au total (jamais quadratique). */
+const TRIAGE_MAX_INPUT = 200000;
+const TRIAGE_SCAN_BUDGET = 2000000;
 
-/** Retire les caractères NUL (refusés par Postgres en text comme en jsonb). */
+/** Retire les NUL et remplace les demi-substituts isolés par « � » (refusés par Postgres). */
 function clean(value) {
-  return String(value).replace(/\u0000/g, '');
+  return String(value).toWellFormed().replace(/\u0000/g, '');
 }
 
 /** Coupe à `max` unités UTF-16 avec « … », sans couper une paire de substitution. */
@@ -70,11 +73,13 @@ export async function rpc(env, fn, args, fetchFn = fetch) {
 
 /** Tous les objets JSON équilibrés du texte, dans l'ordre (chaînes et échappements respectés). */
 function* jsonObjects(text) {
+  let budget = TRIAGE_SCAN_BUDGET;
   for (let start = text.indexOf('{'); start !== -1; start = text.indexOf('{', start + 1)) {
     let depth = 0;
     let inString = false;
     let escaped = false;
     for (let i = start; i < text.length; i++) {
+      if (--budget < 0) return;
       const ch = text[i];
       if (inString) {
         if (escaped) escaped = false;
@@ -98,7 +103,9 @@ function* jsonObjects(text) {
 /** Tri de Maxime : premier objet JSON du texte ; sinon repli « grosse / tri impossible ». */
 export function parseTriage(text) {
   if (typeof text !== 'string') return { ...TRIAGE_FALLBACK };
-  for (const obj of jsonObjects(text)) {
+  for (const obj of jsonObjects(text.slice(0, TRIAGE_MAX_INPUT))) {
+    // Les enveloppes (ex. {"type":"system"}) sans size ni lead sont ignorées.
+    if (!Object.hasOwn(obj, 'size') || !Object.hasOwn(obj, 'lead')) continue;
     if (!SIZES.includes(obj.size) || !LEADS.includes(obj.lead)) return { ...TRIAGE_FALLBACK };
     return {
       size: obj.size,
@@ -171,6 +178,7 @@ export function readReport(path, startedAt, fs, now = Date.now) {
     return {
       report: { summary: MISSING_REPORT, files: [], to_verify: [], failure: MISSING_REPORT, duration_s },
       short: MISSING_REPORT,
+      missing: true,
     };
   }
   const report = {
@@ -183,7 +191,7 @@ export function readReport(path, startedAt, fs, now = Date.now) {
   fitReport(report);
   const shortSource =
     typeof raw.short === 'string' && raw.short.trim() ? raw.short : report.summary || report.failure || '';
-  return { report, short: truncate(shortSource.trim(), LIMITS.short) };
+  return { report, short: truncate(shortSource.trim(), LIMITS.short), missing: false };
 }
 
 /** Paramètres de mission_finish, bornés aux contraintes de la base. */
@@ -298,8 +306,10 @@ const commands = {
     const { id, token } = mission(d.env);
     const started = Number(readJson(d.fs, BRIEF_FILE)?.started_at);
     const startedAt = Number.isFinite(started) ? started : d.now();
-    const { report, short } = readReport(d.env.MISSION_REPORT || 'report.json', startedAt, d.fs, d.now);
+    const { report, short, missing } = readReport(d.env.MISSION_REPORT || 'report.json', startedAt, d.fs, d.now);
     const args = finishArgs(id, token, { ok: status === 'ok', prNumber, prUrl, previewUrl, report, short });
+    // Ruling R6 : sans compte rendu, « ok » n'est cru que si une PR valide a été ouverte.
+    if (missing && args.p_pr_url === null) args.p_ok = false;
     const rows = await rpc(d.env, 'mission_finish', args, d.fetchFn);
     d.fs.writeFileSync(NEXT_FILE, JSON.stringify(firstRow(rows)));
     return 0;
