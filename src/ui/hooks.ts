@@ -1,10 +1,15 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { OfficeStore } from "@/office/store";
 
-/** Rendu à chaque changement du store (prénoms, looks, outils, événements). */
-export function useStoreVersion(store: OfficeStore): number {
+/** Store observable : bureau (prénoms, looks, outils, événements) ou missions. */
+export interface VersionedStore {
+  subscribe(cb: () => void): () => void;
+  version(): number;
+}
+
+/** Rendu à chaque changement du store. */
+export function useStoreVersion(store: VersionedStore): number {
   return useSyncExternalStore(store.subscribe, store.version, store.version);
 }
 

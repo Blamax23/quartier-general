@@ -5,21 +5,21 @@ import { TOOLS } from "@/data/tools";
 import { ToolsBar } from "@/ui/ToolsBar";
 
 describe("ToolsBar", () => {
-  it("shows 43 tiles: an image for the 38 tools with a logo, initials for the 5 others", () => {
+  it("shows 34 tiles: an image for the 31 tools with a logo, initials for the 3 others", () => {
     render(<ToolsBar connected={new Set()} current={null} onOpen={() => {}} />);
     const bar = screen.getByRole("toolbar", { name: "Logiciels" });
     const tiles = within(bar).getAllByRole("button");
-    expect(tiles).toHaveLength(43);
+    expect(tiles).toHaveLength(34);
     const withImg = tiles.filter((t) => t.querySelector("img"));
-    expect(withImg).toHaveLength(38);
+    expect(withImg).toHaveLength(31);
     for (const t of withImg) {
       const tool = TOOLS.find((x) => x.id === t.dataset.tool)!;
       expect(t.querySelector("img")!.getAttribute("src")).toBe(`/logos/${tool.id}.svg`);
     }
     const initials = tiles.filter((t) => !t.querySelector("img"));
-    expect(initials.map((t) => t.dataset.tool).sort()).toEqual(["adrille-rallye", "frame-io", "pennylane", "sendcloud", "testflight"]);
+    expect(initials.map((t) => t.dataset.tool).sort()).toEqual(["adrille-rallye", "frame-io", "sendcloud"]);
     expect(within(bar).getByRole("button", { name: "Frame.io" })).toHaveTextContent("FR");
-    expect(bar).toHaveTextContent("43");
+    expect(bar).toHaveTextContent("34");
   });
 
   it("marks connected and current tiles, and opens on click", () => {

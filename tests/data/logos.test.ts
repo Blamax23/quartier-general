@@ -10,8 +10,8 @@ describe('logos des logiciels', () => {
   const withLogo = TOOLS.filter((t) => t.logo !== null);
   const without = TOOLS.filter((t) => t.logo === null);
 
-  it('référence exactement 38 logos', () => {
-    expect(withLogo).toHaveLength(38);
+  it('référence exactement 31 logos', () => {
+    expect(withLogo).toHaveLength(31);
   });
 
   it.each(withLogo.map((t) => [t.id, t.logo] as const))('%s : fichier SVG présent', (id, logo) => {

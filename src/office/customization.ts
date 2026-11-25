@@ -48,13 +48,73 @@ export function mergeOverrides(
   return { names, looks };
 }
 
+/** Charge utile postgres_changes : `errors` est rempli quand le serveur refuse la ligne (RLS, jeton anonyme…). */
+export interface ChangePayload {
+  new: Record<string, unknown>;
+  errors?: unknown;
+}
+
 interface RealtimeChannel {
-  on(type: 'postgres_changes', filter: Record<string, unknown>, cb: (payload: { new: Record<string, unknown> }) => void): RealtimeChannel;
+  on(type: 'postgres_changes', filter: Record<string, unknown>, cb: (payload: ChangePayload) => void): RealtimeChannel;
   subscribe(cb?: (status: string, err?: unknown) => void): unknown;
 }
 export interface RealtimeClient {
   channel(name: string): RealtimeChannel;
   removeChannel(channel: RealtimeChannel): unknown;
+  /** Présents sur un vrai client Supabase : la session à transmettre au socket avant de rejoindre. */
+  auth?: { getSession(): PromiseLike<{ data: { session: { access_token: string } | null } }> };
+  realtime?: { setAuth(token?: string | null): PromiseLike<void> | void };
+}
+
+/**
+ * Le socket temps réel fige le rôle d'un canal au moment où il le rejoint : rejoint avant que la
+ * session (cookie) soit lue, il reste anonyme et chaque ligne arrive vide avec « Error 401 ».
+ * On transmet donc le jeton de l'utilisateur avant de rejoindre ; supabase-js suit ensuite seul
+ * les rafraîchissements (onAuthStateChange → realtime.setAuth, et à chaque heartbeat).
+ * Renvoie null pour un client sans session (faux client des tests) : on rejoint tout de suite.
+ */
+export function authorizeRealtime(client: RealtimeClient): Promise<void> | null {
+  const { auth, realtime } = client;
+  if (typeof auth?.getSession !== 'function' || typeof realtime?.setAuth !== 'function') return null;
+  return (async () => {
+    const { data } = await auth.getSession();
+    const token = data.session?.access_token;
+    if (token) await realtime.setAuth(token);
+  })();
+}
+
+/** Rejoint le canal une fois le socket autorisé ; rien si l'abonnement est fermé entre-temps. */
+export function joinWhenAuthorized(client: RealtimeClient, join: () => void, isClosed: () => boolean): void {
+  const ready = authorizeRealtime(client);
+  if (!ready) return join();
+  ready.then(
+    () => {
+      if (!isClosed()) join();
+    },
+    (e) => {
+      console.warn('[QG] temps réel : session illisible, abonnement anonyme', e);
+      if (!isClosed()) join();
+    },
+  );
+}
+
+/**
+ * Filtre des charges utiles inutilisables (erreur serveur, ligne vide) : un seul avertissement
+ * par abonnement, pour ne pas inonder la console si chaque ligne est refusée.
+ */
+export function payloadGuard(channelName: string): (p: ChangePayload | null | undefined, key: string) => p is ChangePayload {
+  let warned = false;
+  return (p, key): p is ChangePayload => {
+    const errors = p?.errors;
+    const failed = Array.isArray(errors) ? errors.length > 0 : errors != null && errors !== false && errors !== '';
+    const row = p?.new;
+    if (!failed && row && row[key] != null) return true;
+    if (!warned) {
+      warned = true;
+      console.warn(`[QG] temps réel (${channelName}) : changement ignoré`, errors ?? 'ligne vide');
+    }
+    return false;
+  };
 }
 
 /** Lecture des deux tables (client Supabase ou faux client des tests). */
@@ -107,6 +167,7 @@ const RESYNC_TRIES = 3;
  */
 export function subscribeRealtime(client: RealtimeClient, onChange: (c: RowChange) => void, opts: RealtimeOptions = {}): () => void {
   const channel = client.channel('qg-customizations');
+  const usable = payloadGuard('qg-customizations');
   let closed = false;
   /** Compteur de changements temps réel : une relecture croisée par l'un d'eux est refaite. */
   let gen = 0;
@@ -116,10 +177,10 @@ export function subscribeRealtime(client: RealtimeClient, onChange: (c: RowChang
   };
   for (const event of ['INSERT', 'UPDATE']) {
     channel.on('postgres_changes', { event, schema: 'public', table: 'agent_overrides' }, (p) => {
-      if (p.new) emit({ table: 'agent_overrides', row: toOverride(p.new) });
+      if (!closed && usable(p, 'agent_id')) emit({ table: 'agent_overrides', row: toOverride(p.new) });
     });
     channel.on('postgres_changes', { event, schema: 'public', table: 'tool_connections' }, (p) => {
-      if (p.new) emit({ table: 'tool_connections', row: toTool(p.new) });
+      if (!closed && usable(p, 'tool_id')) emit({ table: 'tool_connections', row: toTool(p.new) });
     });
   }
 
@@ -154,12 +215,17 @@ export function subscribeRealtime(client: RealtimeClient, onChange: (c: RowChang
   };
 
   let subscribedOnce = false;
-  channel.subscribe((status) => {
-    if (status !== 'SUBSCRIBED') return;
-    // le premier abonnement suit le rendu serveur ; les suivants sont des reconnexions
-    if (subscribedOnce) void catchUp();
-    subscribedOnce = true;
-  });
+  joinWhenAuthorized(
+    client,
+    () =>
+      channel.subscribe((status) => {
+        if (status !== 'SUBSCRIBED') return;
+        // le premier abonnement suit le rendu serveur ; les suivants sont des reconnexions
+        if (subscribedOnce) void catchUp();
+        subscribedOnce = true;
+      }),
+    () => closed,
+  );
 
   const doc = opts.doc === undefined ? (typeof document === 'undefined' ? null : document) : opts.doc;
   const onVisible = () => {

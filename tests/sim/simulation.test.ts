@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { AGENTS, type AgentId } from '@/data/agents';
 import { SPOTS } from '@/data/spots';
-import { createSimulation, type Simulation } from '@/sim/simulation';
+import { createSimulation, type Simulation, type SimulationOptions } from '@/sim/simulation';
 import { isAtDesk } from '@/sim/source';
 import type { AgentState, OfficeEvent } from '@/sim/types';
 import { seeded } from './seeded';
@@ -18,8 +18,8 @@ interface Run {
   agent(id: AgentId): AgentState;
 }
 
-function run(seed: number, nameOf: (id: AgentId) => string = defaultName): Run {
-  const sim = createSimulation({ random: seeded(seed), nameOf });
+function run(seed: number, nameOf: (id: AgentId) => string = defaultName, extra: Partial<SimulationOptions> = {}): Run {
+  const sim = createSimulation({ random: seeded(seed), nameOf, ...extra });
   const events: Run['events'] = [];
   sim.onEvent((e) => events.push({ ...e, t: sim.time() }));
   sim.start();
@@ -228,5 +228,160 @@ describe('simulation', () => {
     off();
     for (let i = 0; i < 400; i++) sim.step(DT);
     expect(got.length).toBe(n);
+  });
+
+  it('a feature request from Adrien always goes Adrien → Maxime → Victor → a lead', () => {
+    const r = run(11);
+    r.until(900);
+    const work = r.events.filter((e) => e.kind === 'work').map((e) => e.text);
+    const i = work.findIndex((t) => t.startsWith('Adrien → Maxime : demande de fonctionnalité : '));
+    expect(i, 'at least one request in 15 min').toBeGreaterThanOrEqual(0);
+    const what = work[i].split('demande de fonctionnalité : ')[1];
+    const j = work.findIndex((t, k) => k > i && t === `Maxime → Victor : à développer : ${what}`);
+    expect(j).toBeGreaterThan(i);
+    const k = work.findIndex((t, n) => n > j && t.startsWith('Victor → ') && t.endsWith(`: ${what}`));
+    expect(k).toBeGreaterThan(j);
+    expect(['Léa', 'Noah', 'Jules']).toContain(work[k].slice('Victor → '.length).split(' :')[0]);
+  });
+
+  it('nobody in the video wing hands work straight to the dev wing except to Maxime', () => {
+    const r = run(12);
+    r.until(900);
+    const video = new Set(['Adrien', 'Lucas', 'Tom', 'Enzo', 'Nina', 'Romain', 'Marc', 'Yanis', 'Lou', 'Chloé', 'Sarah']);
+    const dev = new Set(AGENTS.filter((a) => !video.has(a.defaultName)).map((a) => a.defaultName));
+    for (const e of r.events.filter((x) => x.kind === 'work' && x.text.includes(' → '))) {
+      const [from, rest] = e.text.split(' → ');
+      const to = rest.split(' :')[0];
+      if (video.has(from) && dev.has(to)) expect(to, e.text).toBe('Maxime');
+    }
+  });
+
+  describe('playChain', () => {
+    type Step = [AgentId, AgentId, string];
+    const workTexts = (r: Run, re: RegExp) => r.events.filter((e) => e.kind === 'work' && re.test(e.text)).map((e) => e.text);
+
+    it('playChain emits the steps in order, with current names', () => {
+      const names: Partial<Record<AgentId, string>> = { maxime: 'Bastien' };
+      const r = run(3, (id) => names[id] ?? defaultName(id), { fakeFeatureRequests: false });
+      r.sim.playChain([
+        ['adrien', 'maxime', 'mission A'],
+        ['maxime', 'victor', 'mission B'],
+        ['victor', 'lea', 'mission C'],
+      ]);
+      r.until(300);
+      expect(workTexts(r, /mission [ABC]$/)).toEqual([
+        'Adrien → Bastien : mission A',
+        'Bastien → Victor : mission B',
+        'Victor → Léa : mission C',
+      ]);
+      expect(r.events.find((e) => e.text.endsWith('mission A'))!.kind).toBe('work');
+    });
+
+    it('two playChain calls play one after the other, never interleaved', () => {
+      for (const seed of [1, 2, 3]) {
+        const r = run(seed, defaultName, { fakeFeatureRequests: false });
+        r.sim.playChain([
+          ['adrien', 'maxime', 'un-1'],
+          ['maxime', 'victor', 'un-2'],
+        ]);
+        r.sim.playChain([
+          ['romain', 'marc', 'deux-1'],
+          ['marc', 'yanis', 'deux-2'],
+        ]);
+        r.until(400);
+        expect(workTexts(r, /: (un|deux)-\d$/).map((t) => t.split(' : ')[1])).toEqual(['un-1', 'un-2', 'deux-1', 'deux-2']);
+      }
+    });
+
+    it('playChain also waits for a simulated feature request in progress', () => {
+      const r = run(11);
+      let started = -1;
+      r.until(900, () => {
+        if (started < 0 && r.events.some((e) => e.text.includes('demande de fonctionnalité'))) {
+          started = r.sim.time();
+          r.sim.playChain([['romain', 'marc', 'vraie-1']]);
+        }
+      });
+      expect(started).toBeGreaterThan(0);
+      const work = r.events.filter((e) => e.kind === 'work').map((e) => e.text);
+      const real = work.findIndex((t) => t.endsWith(': vraie-1'));
+      const lastSim = work.findIndex((t) => t.startsWith('Victor → ') && t.includes(work.find((x) => x.includes('demande de fonctionnalité'))!.split('demande de fonctionnalité : ')[1]));
+      expect(real).toBeGreaterThan(lastSim);
+      expect(lastSim).toBeGreaterThan(0);
+    });
+
+    it('fakeFeatureRequests false: no « demande de fonctionnalité » over 900 s without playChain', () => {
+      for (const seed of [11, 4]) {
+        const r = run(seed, defaultName, { fakeFeatureRequests: false });
+        r.until(900);
+        expect(r.events.some((e) => e.text.includes('demande de fonctionnalité'))).toBe(false);
+        expect(r.events.some((e) => e.text.includes(' → '))).toBe(true); // le reste du bureau vit
+      }
+    });
+
+    it('playChain still respects the 9-moving cap', () => {
+      const chain: Step[] = [
+        ['adrien', 'maxime', 'cap-1'],
+        ['maxime', 'victor', 'cap-2'],
+        ['victor', 'noah', 'cap-3'],
+      ];
+      for (const seed of [1, 2, 3]) {
+        const r = run(seed);
+        for (let i = 0; i < 12; i++) r.sim.playChain(chain);
+        let max = 0;
+        r.until(600, () => {
+          const n = r.sim.agents().filter((a) => a.state === 'walk' || a.state === 'stay').length;
+          max = Math.max(max, n);
+        });
+        expect(max).toBeLessThanOrEqual(9);
+        expect(workTexts(r, /: cap-3$/).length).toBeGreaterThan(0);
+      }
+    });
+
+    it('chains queued before start() wait, then play on start()', () => {
+      const sim = createSimulation({ random: seeded(5), nameOf: defaultName, fakeFeatureRequests: false });
+      const texts: string[] = [];
+      sim.onEvent((e) => texts.push(e.text));
+      sim.playChain([['adrien', 'maxime', 'attente-1']]);
+      for (let i = 0; i < 1200; i++) sim.step(DT);
+      expect(texts).toEqual([]);
+      sim.start();
+      for (let i = 0; i < 1200; i++) sim.step(DT);
+      expect(texts).toContain('Adrien → Maxime : attente-1');
+    });
+
+    it('stop() mid-chain: everyone comes home, the remaining steps resume on the next start()', () => {
+      const r = run(3, defaultName, { fakeFeatureRequests: false });
+      r.sim.playChain([
+        ['adrien', 'maxime', 'reprise-1'],
+        ['maxime', 'victor', 'reprise-2'],
+        ['victor', 'jules', 'reprise-3'],
+      ]);
+      r.until(300, () => {
+        if (r.events.some((e) => e.text.endsWith(': reprise-1'))) r.sim.stop();
+      });
+      const stoppedAt = r.events.find((e) => e.text.endsWith(': reprise-1'))!.t;
+      expect(stoppedAt).toBeLessThan(240);
+      expect(r.sim.agents().filter((a) => a.state !== 'desk').map((a) => a.id)).toEqual([]);
+      expect(workTexts(r, /: reprise-\d$/)).toEqual(['Adrien → Maxime : reprise-1']);
+      r.sim.start();
+      r.until(700);
+      expect(workTexts(r, /: reprise-\d$/)).toEqual([
+        'Adrien → Maxime : reprise-1',
+        'Maxime → Victor : reprise-2',
+        'Victor → Jules : reprise-3',
+      ]);
+    });
+
+    it('stop() while a chain waits: everyone home within 60 s', () => {
+      for (const seed of [1, 2, 3]) {
+        const r = run(seed);
+        for (let i = 0; i < 5; i++) r.sim.playChain([['adrien', 'maxime', `att-${i}`], ['maxime', 'victor', `att-${i}b`]]);
+        r.until(200);
+        r.sim.stop();
+        r.until(260);
+        expect(r.sim.agents().filter((a) => a.state !== 'desk').map((a) => a.id)).toEqual([]);
+      }
+    });
   });
 });

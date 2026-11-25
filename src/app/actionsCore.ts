@@ -3,7 +3,8 @@ import { AGENTS } from '@/data/agents';
 import { TOOLS } from '@/data/tools';
 import { lookSchema } from '@/data/lookSchema';
 import { validateName } from '@/data/names';
-import type { ActionResult } from './actionResult';
+import { MISSION_NOT_STARTED, type ActionResult } from './actionResult';
+import type { Dispatch } from '@/lib/github/dispatch';
 
 const EXPIRED: ActionResult = { ok: false, status: 401, error: 'Session expirée, reconnecte-toi.' };
 
@@ -73,4 +74,72 @@ export async function setToolConnectedCore(db: SupabaseClient, toolId: string, c
     .upsert({ tool_id: toolId, connected, updated_by: uid, updated_at: new Date().toISOString() });
   if (error) return mapDbError(error);
   return { ok: true };
+}
+
+const NOT_STARTED = MISSION_NOT_STARTED;
+
+function mapMissionError(err: { code?: string; message?: string }, forbidden: string): ActionResult {
+  if (err.code === '42501') return { ok: false, status: 403, error: forbidden };
+  if (err.code === 'P0001' && err.message) return { ok: false, error: err.message };
+  return mapDbError(err);
+}
+
+type Claimed = { id: string; token: string; mode?: 'triage' | 'dev' };
+
+/** Lance chaque mission ; en cas d'échec, la signale à la base. Renvoie vrai si tout est parti. */
+async function dispatchAll(db: SupabaseClient, dispatch: Dispatch, rows: Claimed[], mode?: 'triage' | 'dev'): Promise<ActionResult> {
+  let allOk = true;
+  for (const row of rows) {
+    const started = await dispatch({ missionId: row.id, token: row.token, mode: mode ?? row.mode ?? 'dev' });
+    if (!started) {
+      allOk = false;
+      await db.rpc('mission_dispatch_failed', { p_id: row.id });
+    }
+  }
+  return allOk ? { ok: true } : { ok: false, error: NOT_STARTED };
+}
+
+export async function createMissionCore(
+  db: SupabaseClient, dispatch: Dispatch, projectId: string, what: string, urgent: boolean,
+): Promise<ActionResult> {
+  const uid = await currentUserId(db);
+  if (!uid) return EXPIRED;
+  if (typeof projectId !== 'string' || typeof what !== 'string' || typeof urgent !== 'boolean') return { ok: false, error: 'Requête invalide.' };
+  const text = what.trim();
+  if (text.length < 3 || text.length > 2000) return { ok: false, error: 'La demande doit faire entre 3 et 2000 caractères.' };
+
+  const { data: projects, error: readErr } = await db.from('projects').select('id');
+  if (readErr) return mapDbError(readErr);
+  if (!(projects ?? []).some((p) => p.id === projectId)) return { ok: false, error: 'Projet inconnu.' };
+
+  const { data, error } = await db.rpc('mission_create', { p_project: projectId, p_what: text, p_urgent: urgent });
+  if (error) return mapMissionError(error, 'Compte inconnu, reconnecte-toi.');
+  if (!data || data.length === 0) return { ok: false, error: "Enregistrement impossible, réessaie dans un instant." };
+  return dispatchAll(db, dispatch, data as Claimed[], 'triage');
+}
+
+export async function decideMissionCore(db: SupabaseClient, dispatch: Dispatch, id: string, go: boolean): Promise<ActionResult> {
+  const uid = await currentUserId(db);
+  if (!uid) return EXPIRED;
+  if (typeof id !== 'string' || typeof go !== 'boolean') return { ok: false, error: 'Requête invalide.' };
+  const { data, error } = await db.rpc('mission_decide', { p_id: id, p_go: go });
+  if (error) return mapMissionError(error, 'Seul Maxime peut décider.');
+  return dispatchAll(db, dispatch, (data ?? []) as Claimed[], 'dev');
+}
+
+export async function retryMissionCore(db: SupabaseClient, dispatch: Dispatch, id: string): Promise<ActionResult> {
+  const uid = await currentUserId(db);
+  if (!uid) return EXPIRED;
+  if (typeof id !== 'string') return { ok: false, error: 'Requête invalide.' };
+  const { data, error } = await db.rpc('mission_retry', { p_id: id });
+  if (error) return mapMissionError(error, 'Seul Maxime peut relancer.');
+  return dispatchAll(db, dispatch, (data ?? []) as Claimed[]);
+}
+
+export async function kickMissionsCore(db: SupabaseClient, dispatch: Dispatch): Promise<ActionResult> {
+  const uid = await currentUserId(db);
+  if (!uid) return EXPIRED;
+  const { data, error } = await db.rpc('mission_kick');
+  if (error) return mapMissionError(error, 'Compte inconnu, reconnecte-toi.');
+  return dispatchAll(db, dispatch, (data ?? []) as Claimed[], 'dev');
 }

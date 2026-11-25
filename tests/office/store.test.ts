@@ -181,6 +181,66 @@ describe('subscribeRealtime', () => {
     expect(client.removeChannel).toHaveBeenCalledWith(channel);
   });
 
+  it('ignore les changements refusés par le serveur (errors, ligne vide) avec un seul avertissement', () => {
+    const handlers: { filter: any; cb: (p: any) => void }[] = [];
+    const channel: any = {
+      on: vi.fn((_t: string, filter: any, cb: any) => { handlers.push({ filter, cb }); return channel; }),
+      subscribe: vi.fn(() => channel),
+    };
+    const client: any = { channel: vi.fn(() => channel), removeChannel: vi.fn() };
+    const onChange = vi.fn();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const off = subscribeRealtime(client, onChange);
+    const fire = (table: string, p: any) => handlers.filter((h) => h.filter.table === table).forEach((h) => h.cb(p));
+    const refused = { new: {}, columns: [], errors: ['Error 401: Unauthorized'] };
+    fire('agent_overrides', refused);
+    fire('tool_connections', refused);
+    fire('agent_overrides', { new: { wing: 'video' } });
+    fire('tool_connections', { new: { tool_id: 'github', connected: true }, errors: ['Error 401: Unauthorized'] });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    fire('agent_overrides', { new: { agent_id: 'lucas', wing: 'video', name: 'Lucien', look: null }, errors: null });
+    expect(onChange).toHaveBeenCalledTimes(2); // INSERT + UPDATE
+    warn.mockRestore();
+    off();
+  });
+
+  it('transmet le jeton de la session au socket avant de rejoindre le canal', async () => {
+    const order: string[] = [];
+    const channel: any = {
+      on: vi.fn(() => channel),
+      subscribe: vi.fn(() => { order.push('subscribe'); return channel; }),
+    };
+    const client: any = {
+      channel: vi.fn(() => channel),
+      removeChannel: vi.fn(),
+      auth: { getSession: vi.fn(async () => ({ data: { session: { access_token: 'jwt-maxime' } } })) },
+      realtime: { setAuth: vi.fn(async (t: string) => { order.push(`setAuth:${t}`); }) },
+    };
+    const off = subscribeRealtime(client, vi.fn());
+    expect(channel.subscribe).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(channel.subscribe).toHaveBeenCalled());
+    expect(order).toEqual(['setAuth:jwt-maxime', 'subscribe']);
+    off();
+  });
+
+  it('ne rejoint pas un canal fermé pendant la lecture de la session', async () => {
+    let release!: () => void;
+    const channel: any = { on: vi.fn(() => channel), subscribe: vi.fn(() => channel) };
+    const client: any = {
+      channel: vi.fn(() => channel),
+      removeChannel: vi.fn(),
+      auth: { getSession: vi.fn(() => new Promise((r) => { release = () => r({ data: { session: null } }); })) },
+      realtime: { setAuth: vi.fn() },
+    };
+    const off = subscribeRealtime(client, vi.fn());
+    off();
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(channel.subscribe).not.toHaveBeenCalled();
+    expect(client.realtime.setAuth).not.toHaveBeenCalled();
+  });
+
   function fakeChannel() {
     const handlers: { filter: any; cb: (p: any) => void }[] = [];
     let status: ((s: string) => void) | null = null;

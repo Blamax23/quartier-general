@@ -1,5 +1,5 @@
 import { AGENTS, type AgentDef, type AgentId } from '@/data/agents';
-import { FLOWS } from '@/data/flows';
+import { FEATURE_REQUESTS, FLOWS } from '@/data/flows';
 import type { RoomId } from '@/data/rooms';
 import { SPOTS, type Spot } from '@/data/spots';
 import { CAR } from '@/engine/car';
@@ -61,11 +61,21 @@ export interface SimulationOptions {
   shirtOf?: (id: AgentId) => string;
   /** Horloge des événements (new Date() par défaut). */
   now?: () => Date;
+  /** Demandes de fonctionnalité simulées (Adrien → Maxime → Victor → lead) ; true par défaut. */
+  fakeFeatureRequests?: boolean;
 }
+
+/** Un passage de dossier : donneur, receveur, texte. */
+export type ChainStep = [giver: AgentId, receiver: AgentId, text: string];
 
 export interface Simulation extends OfficeSource {
   /** Temps de simulation écoulé, en secondes (référence de flashUntil). */
   time(): number;
+  /**
+   * Met une chaîne de passages en file ; elle est jouée dès qu'aucune autre chaîne
+   * (réelle ou simulée) n'est en cours, et seulement quand la simulation tourne.
+   */
+  playChain(steps: ChainStep[]): void;
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -81,6 +91,7 @@ export function createSimulation(opts: SimulationOptions): Simulation {
   const random = opts.random ?? Math.random;
   const nameOf = opts.nameOf;
   const now = opts.now ?? (() => new Date());
+  const fakeRequests = opts.fakeFeatureRequests ?? true;
   const defaultShirt = new Map(AGENTS.map((a) => [a.id, a.look.shirt]));
   const shirtOf = opts.shirtOf ?? ((id: AgentId) => defaultShirt.get(id)!);
   const rnd = (a: number, b: number) => a + random() * (b - a);
@@ -214,10 +225,8 @@ export function createSimulation(opts: SimulationOptions): Simulation {
 
   /* ---- passages de dossier ---- */
 
-  function handoff() {
-    const ok = FLOWS.filter(([g, r]) => free(A(g)) && free(A(r)));
-    if (!ok.length) return;
-    const [gid, rid, text] = pick(ok);
+  /** Un agent apporte un dossier à un collègue ; `then` est appelé quand le destinataire l'a reçu. */
+  function deliver(gid: AgentId, rid: AgentId, text: string, then?: () => void) {
     const g = A(gid);
     const r = A(rid);
     g.busyUntil = Infinity;
@@ -237,10 +246,72 @@ export function createSimulation(opts: SimulationOptions): Simulation {
           emit('work', `${name(r)} publie le best-of sur YouTube`);
         });
       later(2.2, () => {
-        r.busyUntil = T + rnd(3, 8);
+        r.busyUntil = then ? Infinity : T + rnd(3, 8);
         goHome(g);
+        then?.();
       });
     });
+  }
+
+  function handoff() {
+    const ok = FLOWS.filter(([g, r]) => free(A(g)) && free(A(r)));
+    if (!ok.length) return;
+    const [gid, rid, text] = pick(ok);
+    deliver(gid, rid, text);
+  }
+
+  /* ---- demande de fonctionnalité : Adrien → Maxime → CTO → lead ---- */
+
+  /** Une seule chaîne à la fois, simulée ou réelle. */
+  let requestActive = false;
+  /** Chaînes réelles en attente, jouées dans l'ordre d'arrivée. */
+  const chains: ChainStep[][] = [];
+
+  /**
+   * Lance le passage suivant dès que le destinataire est libre (l'émetteur, lui, attend à son bureau).
+   * `real` : chaîne venue de playChain ; arrêtée par stop(), ses passages restants retournent en tête de file.
+   */
+  function relay(steps: ChainStep[], i: number, real = false) {
+    const [gid, rid, text] = steps[i] ?? [];
+    const g = gid && A(gid);
+    // fin de la chaîne, ou simulation arrêtée : on libère l'agent qui tenait la demande
+    if (!g || !rid || !running) {
+      if (i > 0) A(steps[i - 1][1]).busyUntil = T + rnd(3, 8);
+      if (real && g && rid) chains.unshift(steps.slice(i));
+      requestActive = false;
+      return;
+    }
+    const r = A(rid);
+    if (g.s.state !== 'desk' || !free(r) || locked(g) || atCapacity()) {
+      later(1.5, () => relay(steps, i, real));
+      return;
+    }
+    deliver(gid, rid, text, () => {
+      // le destinataire prend le temps de lire avant de transmettre
+      later(rnd(2, 4), () => relay(steps, i + 1, real));
+    });
+  }
+
+  /** Démarre la prochaine chaîne réelle si la voie est libre. */
+  function nextChain() {
+    if (!running || requestActive || !chains.length) return;
+    requestActive = true;
+    relay(chains.shift()!, 0, true);
+  }
+
+  function featureRequest() {
+    if (!fakeRequests || requestActive || !free(A('adrien')) || !free(A('maxime'))) return false;
+    const [what, lead] = pick(FEATURE_REQUESTS);
+    requestActive = true;
+    relay(
+      [
+        ['adrien', 'maxime', `demande de fonctionnalité : ${what}`],
+        ['maxime', 'victor', `à développer : ${what}`],
+        ['victor', lead, what],
+      ],
+      0,
+    );
+    return true;
   }
 
   /* ---- rallye ---- */
@@ -373,14 +444,15 @@ export function createSimulation(opts: SimulationOptions): Simulation {
     }
   }
 
+  /** L'équipe du rallye garde toujours ses trois places dans le quota de 9 agents en mouvement. */
+  const atCapacity = () => actors.filter((a) => !isCrew(a) && a.s.state !== 'desk').length + crew.length >= MAX_MOVING;
+
   function decide() {
-    const others = actors.filter((a) => !isCrew(a) && a.s.state !== 'desk').length;
-    // l'équipe du rallye garde toujours ses trois places dans le quota
-    if (others + crew.length >= MAX_MOVING) return;
+    if (atCapacity()) return;
     if (random() < 0.5) {
       const idle = actors.filter(free);
       if (idle.length) errand(pick(idle));
-    } else handoff();
+    } else if (random() >= 0.15 || !featureRequest()) handoff();
   }
 
   function step(dt: number) {
@@ -402,6 +474,7 @@ export function createSimulation(opts: SimulationOptions): Simulation {
     flags.frigo = busy('frigo');
     flags.wc = busy('wc');
     if (!running) return;
+    nextChain();
     if (!rally.active && T >= rally.nextAt - 1e-9 && car.state === 'parked' && crew.every((a) => a.s.state === 'desk'))
       startRally();
     acc += dt;
@@ -414,12 +487,17 @@ export function createSimulation(opts: SimulationOptions): Simulation {
   return {
     start() {
       running = true;
+      nextChain();
     },
     stop() {
       running = false;
     },
     step,
     time: () => T,
+    playChain(steps) {
+      if (steps.length) chains.push(steps.map(([g, r, t]): ChainStep => [g, r, t]));
+      nextChain();
+    },
     agents: () => views,
     world: (): OfficeWorld => ({ ...flags, car: { ...car } }),
     onEvent(cb) {

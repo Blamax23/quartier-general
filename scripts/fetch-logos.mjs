@@ -15,7 +15,7 @@ const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'public', 'logos
 const L = (name) => ({ set: 'logos', name });
 const MAP = {
   github: L('github-icon'), vercel: L('vercel-icon'), supabase: L('supabase-icon'),
-  claude: L('claude-icon'), 'claude-code': L('claude-icon'), 'claude-console': L('anthropic-icon'),
+  claude: L('claude-icon'), 'claude-code': L('claude-icon'),
   notion: L('notion-icon'), linear: L('linear-icon'), sentry: L('sentry-icon'), figma: L('figma'),
   'google-drive': L('google-drive'), 'google-agenda': L('google-calendar'), gmail: L('google-gmail'),
   'google-maps': L('google-maps'), 'google-analytics': L('google-analytics'),
@@ -23,16 +23,11 @@ const MAP = {
   tiktok: L('tiktok-icon'), 'youtube-studio': L('youtube-icon'), 'meta-business-suite': L('meta-icon'),
   linkedin: L('linkedin-icon'), 'premiere-pro': L('adobe-premiere'), photoshop: L('adobe-photoshop'),
   'hugging-face': L('hugging-face-icon'), jupyter: L('jupyter'), godot: L('godot-icon'),
-  playwright: L('playwright'), perplexity: L('perplexity-icon'),
-  canva: { set: 'devicon', name: 'canva' },
-  qonto: { set: 'arcticons', name: 'qonto' },
+  playwright: L('playwright'),
   stripe: { set: 'simple-icons', name: 'stripe' },
   'google-sheets': { set: 'simple-icons', name: 'googlesheets' },
-  x: { set: 'simple-icons', name: 'x' },
-  'davinci-resolve': { set: 'simple-icons', name: 'davinciresolve' },
   openrouter: { set: 'simple-icons', name: 'openrouter' },
   'itch-io': { set: 'simple-icons', name: 'itchdotio' },
-  feedly: { set: 'simple-icons', name: 'feedly' },
 };
 
 async function getText(url) {

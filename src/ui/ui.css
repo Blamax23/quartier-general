@@ -22,6 +22,8 @@ body {
   position: relative;
   width: 100%;
   overflow: hidden;
+  /* clip : pas un conteneur de défilement, un focus dans un menu ne peut pas le faire glisser */
+  overflow: clip;
   background: #151220;
   color: var(--ink);
   font: 13px/1.45 var(--sans);
@@ -215,6 +217,241 @@ body {
   margin-right: 6px;
 }
 
+/* ---------- missions : Demander, liste, fiche ---------- */
+
+.hq-nav .mb > button.ask {
+  background: #62b37c;
+  border-color: var(--ink);
+  color: #fff;
+  box-shadow: 0 2px 0 var(--ink);
+}
+.hq-nav .mb > button.ask:hover,
+.hq-nav .mb.open > button.ask {
+  background: #4f9a67;
+  border-color: var(--ink);
+}
+.hq-pill {
+  display: inline-block;
+  min-width: 16px;
+  margin-left: 5px;
+  padding: 2px 4px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  background: #e8553e;
+  color: #fff;
+  font: 9px/1 var(--pixel);
+  text-align: center;
+  vertical-align: middle;
+}
+/* ancrés à droite de leur bouton, bornés à la fenêtre : jamais de débordement sur écran étroit */
+.hq-ask,
+.hq-missions {
+  left: auto;
+  right: 0;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+}
+.hq-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 12px;
+}
+.hq-ask h5 {
+  margin: 4px 0 6px;
+}
+.hq-ask > label:not(.chk) {
+  font: 10px/1 var(--pixel);
+  text-transform: uppercase;
+  margin-top: 6px;
+}
+.hq-ask textarea,
+.hq-ask select {
+  font: 13px/1.4 var(--sans);
+  color: var(--ink);
+  padding: 6px 8px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: #fff;
+  resize: vertical;
+}
+.hq-ask .chk {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-weight: 700;
+}
+.hq-ask .cbtn {
+  margin-top: 10px;
+}
+.hq-missions .logs li {
+  border-bottom: 1px dashed #e2d6c0;
+}
+.hq-missions .mi {
+  align-items: flex-start;
+}
+.hq-missions .mi .tx {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.hq-missions .mi .tx small {
+  margin: 0;
+  text-align: left;
+}
+.hq-missions .st {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1.5px solid currentColor;
+  font: 9px/1.4 var(--pixel);
+  text-transform: uppercase;
+  color: #6b5f50;
+  background: #f3ead8;
+  white-space: nowrap;
+}
+.hq-missions .st[data-state="en_attente_maxime"] {
+  color: #8a5a00;
+  background: #fbefd2;
+}
+.hq-missions .st[data-state="acceptee"],
+.hq-missions .st[data-state="en_cours"] {
+  color: #1f5f9e;
+  background: #e0ecfa;
+}
+.hq-missions .st[data-state="terminee"] {
+  color: #2e7d32;
+  background: #dff3e2;
+}
+.hq-missions .st[data-state="echouee"],
+.hq-missions .st[data-state="refusee"] {
+  color: #a2271c;
+  background: #fde3df;
+}
+.hq-missions .mc {
+  padding: 2px 4px 4px;
+}
+.hq-missions .back {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: 10px/1 var(--pixel);
+  text-transform: uppercase;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.hq-missions .back:hover {
+  color: var(--ink);
+}
+.hq-missions .mh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 4px;
+}
+.hq-missions .mh small {
+  color: var(--muted);
+}
+.hq-missions h4 {
+  font: 10px/1 var(--pixel);
+  color: var(--muted);
+  margin: 12px 0 5px;
+  text-transform: uppercase;
+}
+.hq-missions p {
+  margin: 0 0 6px;
+}
+.hq-missions .what,
+.hq-missions .cahier {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hq-missions .cahier {
+  max-height: 180px;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--paper-2);
+  font-size: 12px;
+}
+.hq-missions .short {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 2px solid var(--ink);
+  background: #fff;
+  font-weight: 700;
+}
+.hq-missions dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  margin: 6px 0 0;
+}
+.hq-missions dt {
+  font: 9px/1.6 var(--pixel);
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.hq-missions dd {
+  margin: 0;
+}
+.hq-missions details {
+  margin-top: 10px;
+}
+.hq-missions summary {
+  cursor: pointer;
+  font: 10px/1.4 var(--pixel);
+  text-transform: uppercase;
+}
+.hq-missions .report ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+.hq-missions .report h5 {
+  margin: 8px 0 4px;
+}
+.hq-missions .report code {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.hq-missions .fail {
+  color: #a2271c;
+}
+.hq-missions .dur {
+  color: var(--muted);
+  font-size: 12px;
+}
+.hq-missions .links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.hq-missions .links a {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  background: #fff;
+  color: var(--ink);
+  font: 10px/1.3 var(--pixel);
+  text-decoration: none;
+}
+.hq-missions .links a:hover {
+  background: var(--paper-2);
+}
+.hq-missions .decide {
+  display: flex;
+  gap: 8px;
+}
+.hq-missions .decide .cbtn {
+  margin-bottom: 6px;
+}
+
 /* point d'état : vert au poste, orange en déplacement, gris en rallye */
 .dot[data-state="desk"] {
   background: #3ecf6a;
@@ -327,6 +564,30 @@ button.hq-tile:hover,
   font: 9px/1.3 var(--pixel);
   color: var(--muted);
   text-transform: uppercase;
+}
+
+/* écrans moyens (1024–1279px) : la barre du haut tient sur une ligne, logo compris */
+@media (max-width: 1279px) {
+  .hq-top {
+    gap: 8px;
+  }
+  .hq-nav {
+    gap: 2px;
+  }
+  .hq-nav .mb > button,
+  .hq-account button {
+    padding: 8px 6px;
+  }
+  .hq-account {
+    margin-left: 2px;
+    padding-left: 6px;
+  }
+  .hq-clock {
+    padding: 6px 10px;
+  }
+  .hq-clock small {
+    display: none;
+  }
 }
 
 /* ---------- fenêtre d'un logiciel ---------- */

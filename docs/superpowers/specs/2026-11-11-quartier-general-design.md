@@ -134,6 +134,7 @@ La teinte de l'ambiance s'applique au sol et au bâtiment, pas au ciel.
   2. La porte de garage s'ouvre et la voiture sort ; une étiquette « EN RALLYE · MONT-BLANC » s'affiche.
   3. Elle revient en marche arrière et les trois vidéastes déposent les cartes SD chez Nina, qui lance l'outil de tri.
 - **Publication** : Chloé publie le best-of et une bulle « Best-of en ligne ! » apparaît.
+- **Demande de fonctionnalité de l'aile vidéo** (règle du 12 novembre 2026) : quand l'aile vidéo veut un développement, la demande passe **toujours par Maxime**. Adrien apporte la demande à Maxime, Maxime la confie à Victor (CTO), et Victor la donne au lead concerné (Léa, Noah ou Jules). Aucun agent de l'aile vidéo ne confie directement du travail à l'aile dev : Nina signale les erreurs de l'outil de tri à Adrien, pas à Léa. En v2 (vrais agents), la même règle s'appliquera aux missions créées depuis le compte d'Adrien.
 
 **Ce que portent les agents** : un mug au retour du café, un dossier, une feuille, un sac caméra. Des bulles arrondies au-dessus des têtes affichent des émojis ou du texte court.
 
@@ -145,12 +146,12 @@ La teinte de l'ambiance s'applique au sol et au bâtiment, pas au ciel.
   - **Équipe** : agents par aile avec un point d'état (vert au poste, orange en déplacement, gris en rallye). Un clic ouvre la fiche.
   - **Pôles** : chaque pôle avec « x/y au poste », plus les espaces communs. Un clic fait clignoter la salle et son enseigne.
   - **Journal** : les 40 derniers événements **liés au travail uniquement**, à savoir passages de dossiers, ventes, rallyes, tri, publications et connexions d'outils. Les pauses restent visibles dans les bulles en bas à gauche, mais n'y entrent pas.
-- **Barre des logiciels (en haut au centre)** : tous les logiciels connectables utilisés par au moins un agent (43, voir 4.7), en tuiles avec leur vrai logo, que l'on fait défiler.
+- **Barre des logiciels (en haut au centre)** : tous les logiciels connectables utilisés par au moins un agent (34, voir 4.7), en tuiles avec leur vrai logo, que l'on fait défiler.
   - Un clic ouvre une fenêtre avec le logo, le nom, la catégorie, l'état et un bouton **Connecter** factice (« Connexion… » puis « Connecté ✓ », et l'inverse pour déconnecter). La fenêtre précise que c'est une démo.
   - Elle liste les **agents qui l'utilisent**, chacun cliquable vers sa fiche. Le logo flotte aussi au-dessus de leur tête dans l'open space.
   - L'état « connecté » est mémorisé.
   - La fenêtre affiche aussi le badge du type de connecteur : Officiel, API à brancher ou Communautaire.
-  - 5 logiciels sans logo libre (Frame.io, Pennylane, Sendcloud, TestFlight, Adrille Rallye) gardent une tuile à initiales, en attendant leurs vrais fichiers.
+  - 3 logiciels sans logo libre (Frame.io, Sendcloud, Adrille Rallye) gardent une tuile à initiales, en attendant leurs vrais fichiers.
 - **Horloge (en haut à droite)** : heure réelle, nombre d'agents, nombre au poste, nombre en rallye.
 - **Enseignes** : badges flottants au-dessus de chaque salle, placés par-dessus le décor et nets à toutes les tailles. Chacune a son style : icône pixel, couleurs, bordure (damier pour Terrain, arc-en-ciel pour Design, rayures de chantier pour Tests, halo néon pour Réseaux, Labo IA, CEO et Veille).
 - **Fiche agent** (panneau à droite, au clic sur un agent) :
@@ -177,15 +178,24 @@ La teinte de l'ambiance s'applique au sol et au bâtiment, pas au ciel.
 
 **Règle** : un logiciel n'apparaît dans le QG que s'il peut être piloté par un agent. Nous avons vérifié ce point en novembre 2026.
 
-**Retirés**, car aucun connecteur utilisable n'existe : WeTransfer (API fermée depuis 2022), DJI Fly, Google Alerts, Ren'Py, Aseprite et CapCut. Ils disparaissent aussi des fiches des agents concernés (Tom, Enzo, Lou, Sarah, Mila, Théo, Ilan). Il reste **43 logiciels**.
+**Retirés**, car aucun connecteur utilisable n'existe : WeTransfer (API fermée depuis 2022), DJI Fly, Google Alerts, Ren'Py, Aseprite et CapCut.
+
+**Règle de coût (12 novembre 2026)** : seulement des connecteurs gratuits, ou des logiciels déjà payés. Les exceptions acceptées sont Premiere Pro et Photoshop (abonnement Adobe d'Adrien) et OpenRouter (payé à l'usage, peu cher).
+
+**Retirés aussi**, parce que payants : Perplexity, Feedly, X, Canva, DaVinci Resolve (le connecteur exige la version Studio), Pennylane, Claude Console, Qonto et TestFlight. Les agents concernés passent à :
+- la recherche web de Claude Code pour la veille (Zoé, Ilan) ;
+- Google Sheets pour la compta et la finance (Marc, Paul, Jade) ;
+- Photoshop pour les miniatures (Chloé).
+
+Il reste **34 logiciels**.
 
 Chaque logiciel porte un **type de connecteur**, affiché dans sa fenêtre sous forme de badge :
 
 | Type | Logiciels |
 |---|---|
-| **Officiel** | GitHub, Vercel, Supabase, Stripe, Notion, Linear, Sentry, Figma, Canva, Gmail, Google Drive, Google Sheets, Google Agenda, Google Analytics, Hugging Face, Playwright, Perplexity, Qonto, Frame.io (bêta), Claude, Claude Code, Claude Console |
-| **API à brancher** | Pennylane, Sendcloud, Telegram, WhatsApp (Business), Instagram, Meta Business Suite, YouTube Studio, TikTok, LinkedIn (accès restreint), X (payant), Google Maps, Feedly, OpenRouter, TestFlight (App Store Connect), itch.io, Photoshop (API cloud), Adrille Rallye (appli maison) |
-| **Communautaire, sur le poste** | DaVinci Resolve (Studio uniquement), Premiere Pro, Godot, Jupyter |
+| **Officiel** | GitHub, Vercel, Supabase, Stripe, Notion, Linear, Sentry, Figma (très peu d'appels avec l'offre gratuite), Gmail, Google Drive, Google Sheets, Google Agenda, Google Analytics, Hugging Face, Playwright, Frame.io (bêta), Claude, Claude Code |
+| **API à brancher** | Sendcloud (offre gratuite, accès API à vérifier), Telegram, WhatsApp (Business : payant si l'on écrit en premier), Instagram, Meta Business Suite, YouTube Studio, TikTok, LinkedIn (accès restreint), Google Maps (crédit gratuit, carte bancaire exigée), OpenRouter, itch.io, Adrille Rallye (appli maison) |
+| **Communautaire, sur le poste** | Premiere Pro, Photoshop (logiciels Adobe installés, sur la machine d'Adrien), Godot, Jupyter |
 
 Ce classement est une photo de novembre 2026. Il sera revérifié outil par outil au moment du vrai branchement. Il vit dans la configuration des logiciels, pas dans le code.
 
@@ -208,10 +218,10 @@ Aucune. Tout est tranché : en ligne sur Vercel avec connexion obligatoire, et r
 
 ## 7. Choix faits par Claude, à vérifier
 
-- Prénoms, intitulés de poste, rattachements et outils de chaque agent. Les outils de l'aile vidéo (DaVinci, YouTube Studio, Qonto…) sont des hypothèses plausibles.
+- Prénoms, intitulés de poste, rattachements et outils de chaque agent. Les outils de l'aile vidéo (Premiere Pro, YouTube Studio, Frame.io…) sont des hypothèses plausibles.
 - Veille rattachée à la CMO, Finance rattachée directement au CEO.
 - Compta vidéo (Marc) et Finance dev (Paul, Jade) restent séparées.
-- Logos pris dans Simple Icons et Iconify ; tuiles à initiales pour les 5 logiciels sans logo libre.
+- Logos pris dans Simple Icons et Iconify ; tuiles à initiales pour les 3 logiciels sans logo libre.
 - Décor alpin (Mont-Blanc), en clin d'œil aux rallyes et à AgentSki.
 - Le prénom du CEO dev est Maxime (renommable comme les autres).
 - Chaque compte renomme seulement les agents de son aile ; les deux voient tout le bureau.
