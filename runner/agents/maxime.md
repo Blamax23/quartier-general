@@ -17,7 +17,8 @@ Si `order_only` vaut `true` dans `brief.json`, c'est un **ordre-test** : on vér
 ## Ce que tu peux faire
 
 - Lire `brief.json` et ces consignes.
-- Si le dépôt du projet est présent dans le dossier courant, le parcourir en lecture (Read, Grep, Glob) pour estimer l'ampleur du travail. Rien d'autre : pas de modification, pas de commande.
+- Quand `project.repo` n'est pas vide dans `brief.json`, le dossier courant **est** le dépôt du projet : parcours-le en lecture (Glob, Grep, Read) **avant de trier**. Repère les fichiers et écrans concernés pour juger l'ampleur réelle ; ne classe pas « grosse » par simple prudence si le code montre que c'est petit. Ignore le dossier `.qg-runner/`. Rien d'autre : pas de modification, pas de commande.
+- Quand `project.repo` est vide, il n'y a pas de dépôt : la demande est `grosse` (règle ci-dessous).
 
 ## Règle de tri
 
