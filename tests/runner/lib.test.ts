@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { reportSchema } from '../../src/data/missions';
+import type { Classification, Question } from '../../runner/scripts/lib.mjs';
 import {
   branchName,
   eventArgs,
@@ -111,10 +112,20 @@ describe('parseTriage', () => {
     expect(parseTriage(null as unknown as string)).toEqual(fallback);
   });
 
+  it('parseTriage reads a very short question (≤ 120, one line) or a short message (≤ 160)', () => {
+    expect(parseTriage(JSON.stringify({ question: 'Visuel seul\n  ou page codée ?' }))).toEqual({ question: 'Visuel seul ou page codée ?' });
+    expect((parseTriage(JSON.stringify({ question: 'q'.repeat(300) })) as Question).question).toHaveLength(120);
+    expect(parseTriage('{"question": "   "}')).toEqual({ size: 'grosse', lead: 'lea', reason: 'tri impossible', cahier: '' });
+    const t = parseTriage(JSON.stringify({ size: 'petite', lead: 'lea', reason: 'r', cahier: 'c', message: 'm'.repeat(400) })) as Classification;
+    expect(t.message).toHaveLength(160);
+    // un classement l'emporte sur une question glissée à côté
+    expect(parseTriage('{"size":"petite","lead":"lea","question":"x ?"}')).toEqual({ size: 'petite', lead: 'lea', reason: '', cahier: '' });
+  });
+
   it('parseTriage caps reason at 500 and cahier at 4000 characters', () => {
     const t = parseTriage(
       JSON.stringify({ size: 'correction', lead: 'jules', reason: 'r'.repeat(900), cahier: 'c'.repeat(9000) }),
-    );
+    ) as Classification;
     expect(t.size).toBe('correction');
     expect(t.reason.length).toBe(500);
     expect(t.reason.endsWith('…')).toBe(true);
@@ -330,6 +341,42 @@ describe('run (qg.mjs)', () => {
     expect(JSON.parse(fs.store.get('next.json')!)).toEqual({ id: 'next-id', token: 'next-token' });
   });
 
+  it('triage: a question calls mission_ask while questions are left, and starts nothing', async () => {
+    const fetchFn = vi.fn(async () => jsonResponse(200, null));
+    const { d, fs } = deps({
+      fetchFn,
+      files: { '/out.txt': '{"question":"Visuel ou page codée ?"}', 'brief.json': JSON.stringify({ questions_left: 2 }) },
+    });
+    expect(await run(['triage', '/out.txt'], d)).toBe(0);
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(/\/rpc\/mission_ask$/);
+    expect(JSON.parse(init.body as string)).toEqual({ p_id: '0123456789abcdef', p_token: 'secret-token', p_question: 'Visuel ou page codée ?' });
+    expect(fs.store.get('next.json')).toBe('null');
+  });
+
+  it('triage: a question with no question left falls back to the grosse triage', async () => {
+    const fetchFn = vi.fn(async () => jsonResponse(200, []));
+    const { d } = deps({
+      fetchFn,
+      files: { '/out.txt': '{"question":"Encore une ?"}', 'brief.json': JSON.stringify({ questions_left: 0 }) },
+    });
+    expect(await run(['triage', '/out.txt'], d)).toBe(0);
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(/\/rpc\/mission_triage$/);
+    expect(JSON.parse(init.body as string)).toMatchObject({ p_size: 'grosse', p_reason: 'tri impossible' });
+  });
+
+  it('triage passes the short message to mission_triage', async () => {
+    const fetchFn = vi.fn(async () => jsonResponse(200, []));
+    const { d } = deps({
+      fetchFn,
+      files: { '/out.txt': '{"size":"correction","lead":"lea","reason":"r","cahier":"c","message":"Compris, je confie à Léa."}' },
+    });
+    expect(await run(['triage', '/out.txt'], d)).toBe(0);
+    const body = JSON.parse((fetchFn.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body.p_message).toBe('Compris, je confie à Léa.');
+  });
+
   it('triage on a missing file uses the fallback; RPC failure exits non-zero', async () => {
     const fetchFn = vi.fn(async () => jsonResponse(200, []));
     const { d, fs } = deps({ fetchFn });
@@ -446,23 +493,23 @@ describe('review fixes', () => {
 
   it('replaces lone surrogates with « � »', () => {
     expect(eventArgs('m', 't', 'lea', 'a\uD800b\uDC00c').p_text).toBe('a�b�c');
-    expect(parseTriage('{"size":"petite","lead":"lea","reason":"x\\ud800","cahier":""}').reason).toBe('x�');
+    expect((parseTriage('{"size":"petite","lead":"lea","reason":"x\\ud800","cahier":""}') as Classification).reason).toBe('x�');
   });
 
   it('parseTriage stays fast on pathological input (capped at 200000 characters)', () => {
     const t0 = Date.now();
-    expect(parseTriage('{'.repeat(1_000_000)).reason).toBe('tri impossible');
-    expect(parseTriage('{"a":"'.repeat(100_000)).reason).toBe('tri impossible');
+    expect((parseTriage('{'.repeat(1_000_000)) as Classification).reason).toBe('tri impossible');
+    expect((parseTriage('{"a":"'.repeat(100_000)) as Classification).reason).toBe('tri impossible');
     expect(Date.now() - t0).toBeLessThan(3000);
     const late = ' '.repeat(200_001) + '{"size":"petite","lead":"lea"}';
-    expect(parseTriage(late).reason).toBe('tri impossible');
+    expect((parseTriage(late) as Classification).reason).toBe('tri impossible');
   });
 
   it('parseTriage skips envelopes without size and lead', () => {
     const text = '{"type":"system","session":"x"}\n{"size":"correction","lead":"jules","reason":"r","cahier":"c"}';
     expect(parseTriage(text)).toEqual({ size: 'correction', lead: 'jules', reason: 'r', cahier: 'c' });
-    expect(parseTriage('{"type":"system"}').reason).toBe('tri impossible');
-    expect(parseTriage('{"type":"x"} {"size":"enorme","lead":"lea"}').reason).toBe('tri impossible');
+    expect((parseTriage('{"type":"system"}') as Classification).reason).toBe('tri impossible');
+    expect((parseTriage('{"type":"x"} {"size":"enorme","lead":"lea"}') as Classification).reason).toBe('tri impossible');
   });
 });
 

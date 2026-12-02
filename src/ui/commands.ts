@@ -18,6 +18,10 @@ export interface MissionActions {
   decideMission(id: string, go: boolean): Promise<ActionResult>;
   retryMission(id: string): Promise<ActionResult>;
   kickMissions(): Promise<ActionResult>;
+  /** Répondre à la question de son agent CEO (relance le tri). */
+  replyMission(id: string, text: string): Promise<ActionResult>;
+  /** Annuler une demande qui attend une réponse. */
+  cancelMission(id: string): Promise<ActionResult>;
   /** Projets (compte de Maxime) : `id` nul pour en ajouter un ; `repo` vide = pas encore de dépôt. */
   saveProject(id: string | null, name: string, repo: string, defaultBranch: string): Promise<ActionResult>;
   setProjectHidden(id: string, hidden: boolean): Promise<ActionResult>;

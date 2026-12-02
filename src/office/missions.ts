@@ -1,5 +1,7 @@
 import { AGENTS, type AgentId } from '@/data/agents';
-import { reportSchema, type LeadId, type MissionEventRow, type MissionRow, type MissionState } from '@/data/missions';
+import {
+  reportSchema, type LeadId, type MissionEventRow, type MissionMessageRow, type MissionRow, type MissionState,
+} from '@/data/missions';
 import type { ChainStep } from '@/sim/simulation';
 import type { OfficeEvent } from '@/sim/types';
 import { joinWhenAuthorized, payloadGuard, type RealtimeClient } from './customization';
@@ -19,6 +21,10 @@ export interface MissionsStore {
   applyMission(row: MissionRow): void;
   /** Ajoute au journal une étape de travail d'une mission. */
   applyEvent(row: MissionEventRow): void;
+  /** Range des messages de discussion (idempotent : un message déjà connu est ignoré). */
+  applyMessages(rows: MissionMessageRow[]): void;
+  /** Fil de discussion d'un CEO (Maxime ou Adrien) : ses demandes et les réponses de son agent. */
+  thread(agentId: string): MissionMessageRow[];
   /** Missions, plus récente d'abord, 50 au plus. */
   list(): MissionRow[];
   get(id: string): MissionRow | undefined;
@@ -29,6 +35,10 @@ export interface MissionsStore {
 }
 
 const LIST_MAX = 50;
+/** Messages gardés par fil : les plus récents. */
+export const THREAD_MAX = 200;
+/** Messages relus d'un coup (les deux fils confondus pour Maxime). */
+export const MESSAGES_READ = 400;
 const WHAT_MAX = 60;
 const AGENT_IDS: ReadonlySet<string> = new Set(AGENTS.map((a) => a.id));
 const LEADS: ReadonlySet<string> = new Set<LeadId>(['lea', 'noah', 'jules']);
@@ -93,6 +103,8 @@ function chainFor(prev: MissionState | undefined, row: MissionRow): ChainStep[] 
 
 export function createMissionsStore(opts: MissionsStoreOptions): MissionsStore {
   const byId = new Map<string, MissionRow>();
+  const messages = new Map<number, MissionMessageRow>();
+  const threads = new Map<string, MissionMessageRow[]>();
   let sorted: MissionRow[] = [];
   let ver = 0;
   const subs = new Set<() => void>();
@@ -122,6 +134,26 @@ export function createMissionsStore(opts: MissionsStoreOptions): MissionsStore {
       const agent = asAgent(row.agent_id);
       if (!agent) return;
       opts.pushEvent({ at: new Date(row.at), kind: 'work', text: `🛠 ${opts.getName(agent)} ${row.text}` });
+    },
+    applyMessages(rows) {
+      let changed = false;
+      for (const r of rows) {
+        if (!r || typeof r.id !== 'number' || messages.has(r.id)) continue;
+        if (r.sender !== 'humain' && r.sender !== 'agent') continue;
+        messages.set(r.id, r);
+        changed = true;
+      }
+      if (!changed) return;
+      threads.clear();
+      notify();
+    },
+    thread(agentId) {
+      let t = threads.get(agentId);
+      if (!t) {
+        t = [...messages.values()].filter((m) => m.agent_id === agentId).sort((a, b) => a.id - b.id).slice(-THREAD_MAX);
+        threads.set(agentId, t);
+      }
+      return t;
     },
     list: () => sorted,
     get: (id) => byId.get(id),
@@ -166,7 +198,7 @@ export interface MissionsRealtimeOptions {
  */
 export function subscribeMissions(
   client: MissionsClient,
-  store: Pick<MissionsStore, 'applyMission' | 'applyEvent'>,
+  store: Pick<MissionsStore, 'applyMission' | 'applyEvent' | 'applyMessages'>,
   opts: MissionsRealtimeOptions = {},
 ): () => void {
   const channel = client.channel('qg-missions');
@@ -179,6 +211,9 @@ export function subscribeMissions(
   }
   channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mission_events' }, (p) => {
     if (!closed && usable(p, 'id')) store.applyEvent(p.new as unknown as MissionEventRow);
+  });
+  channel.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mission_messages' }, (p) => {
+    if (!closed && usable(p, 'id')) store.applyMessages([p.new as unknown as MissionMessageRow]);
   });
 
   let running = false;
@@ -202,6 +237,10 @@ export function subscribeMissions(
         if (closed) return;
         // plus ancienne d'abord, pour que les trajets suivent l'ordre des demandes
         for (const row of [...((data ?? []) as MissionRow[])].reverse()) store.applyMission(row);
+        const msgs = await client.from('mission_messages').select('*').order('id', { ascending: false }).limit(MESSAGES_READ);
+        if (msgs.error) throw msgs.error;
+        if (closed) return;
+        store.applyMessages((msgs.data ?? []) as MissionMessageRow[]);
       } while (again && !closed);
     } catch (e) {
       console.warn('[QG] missions : relecture impossible', e);

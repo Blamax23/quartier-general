@@ -19,6 +19,9 @@ export const LIMITS = {
   toVerifyItem: 500,
   failure: 2000,
   slug: 40,
+  /** Discussion sur la fiche du CEO : question très courte, message court (0006_conversation.sql). */
+  question: 120,
+  message: 160,
 };
 
 const TRIAGE_FALLBACK = { size: 'grosse', lead: 'lea', reason: 'tri impossible', cahier: '' };
@@ -100,19 +103,36 @@ function* jsonObjects(text) {
   }
 }
 
-/** Tri de Maxime : premier objet JSON du texte ; sinon repli « grosse / tri impossible ». */
+/** Texte d'une ligne : espaces normalisés, borné ; vide si ce n'est pas une chaîne. */
+function line(value, max) {
+  return typeof value === 'string' ? truncate(value.replace(/\s+/g, ' ').trim(), max) : '';
+}
+
+/**
+ * Tri de Maxime : premier objet JSON du texte. Soit une question très courte
+ * (`{"question": "…"}`), soit un classement (`size`, `lead`, `reason`, `cahier`, et un
+ * `message` court facultatif) ; sinon repli « grosse / tri impossible ».
+ */
 export function parseTriage(text) {
   if (typeof text !== 'string') return { ...TRIAGE_FALLBACK };
   for (const obj of jsonObjects(text.slice(0, TRIAGE_MAX_INPUT))) {
+    // Une question n'a ni taille ni lead : la mission attendra la réponse de l'auteur.
+    if (!Object.hasOwn(obj, 'size') && !Object.hasOwn(obj, 'lead') && Object.hasOwn(obj, 'question')) {
+      const question = line(obj.question, LIMITS.question);
+      if (question) return { question };
+      return { ...TRIAGE_FALLBACK };
+    }
     // Les enveloppes (ex. {"type":"system"}) sans size ni lead sont ignorées.
     if (!Object.hasOwn(obj, 'size') || !Object.hasOwn(obj, 'lead')) continue;
     if (!SIZES.includes(obj.size) || !LEADS.includes(obj.lead)) return { ...TRIAGE_FALLBACK };
-    return {
+    const t = {
       size: obj.size,
       lead: obj.lead,
       reason: typeof obj.reason === 'string' ? truncate(obj.reason, LIMITS.reason) : '',
       cahier: typeof obj.cahier === 'string' ? truncate(obj.cahier, LIMITS.cahier) : '',
     };
+    const message = line(obj.message, LIMITS.message);
+    return message ? { ...t, message } : t;
   }
   return { ...TRIAGE_FALLBACK };
 }
@@ -456,13 +476,20 @@ const commands = {
     } catch {
       text = '';
     }
-    const t = parseTriage(text);
-    const rows = await rpc(
-      d.env,
-      'mission_triage',
-      { p_id: id, p_token: token, p_size: t.size, p_lead: t.lead, p_reason: t.reason, p_cahier: t.cahier },
-      d.fetchFn,
-    );
+    let t = parseTriage(text);
+    if (t.question) {
+      // Plus de question permise : il faut trier, et la question devient le repli.
+      const left = Number(readJson(d.fs, BRIEF_FILE)?.questions_left);
+      if (Number.isFinite(left) && left > 0) {
+        await rpc(d.env, 'mission_ask', { p_id: id, p_token: token, p_question: t.question }, d.fetchFn);
+        d.fs.writeFileSync(NEXT_FILE, JSON.stringify(null));
+        return 0;
+      }
+      t = { ...TRIAGE_FALLBACK };
+    }
+    const args = { p_id: id, p_token: token, p_size: t.size, p_lead: t.lead, p_reason: t.reason, p_cahier: t.cahier };
+    if (t.message) args.p_message = t.message;
+    const rows = await rpc(d.env, 'mission_triage', args, d.fetchFn);
     d.fs.writeFileSync(NEXT_FILE, JSON.stringify(firstRow(rows)));
     return 0;
   },

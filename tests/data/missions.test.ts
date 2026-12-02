@@ -5,6 +5,7 @@ describe("missions labels", () => {
   it("labels cover every state and size, in French", () => {
     expect(STATE_LABEL).toEqual({
       demandee: "Demandée",
+      question: "Question",
       en_attente_maxime: "Attend Maxime",
       acceptee: "En file",
       refusee: "Refusée",

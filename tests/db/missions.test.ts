@@ -728,6 +728,114 @@ describe("missions", () => {
     });
   });
 
+  describe("discussion", () => {
+    const msgs = async (id: string) => {
+      const { data, error } = await admin.from("mission_messages").select("sender, agent_id, text").eq("mission_id", id).order("id");
+      expect(error).toBeNull();
+      return data!.map((m) => `${m.sender === "humain" ? ">" : "<"} ${m.text}`);
+    };
+    const ask = (m: Claim, question: string) => anon.rpc("mission_ask", { p_id: m.id, p_token: m.token, p_question: question });
+
+    it("create puts the request as the first message; the brief carries the conversation and 3 questions", async () => {
+      const m = await create("adrien", "Une maquette");
+      expect(await msgs(m.id)).toEqual([`> ${TAG} Une maquette`]);
+      const b = await anon.rpc("mission_brief", { p_id: m.id, p_token: m.token });
+      expect(b.data).toMatchObject({ questions_left: 3, messages: [{ from: "humain", text: `${TAG} Une maquette` }] });
+    });
+
+    it("ask → state question with a ≤ 120 char question; 3 questions at most; only on demandee", async () => {
+      let m = await create("adrien", "Floue");
+      expect((await ask(m, `${"Visuel ou page codée ? ".repeat(10)}`)).error).toBeNull();
+      const r = await row(m.id);
+      expect(r).toMatchObject({ state: "question", questions_count: 1 });
+      const said = await msgs(m.id);
+      expect(said[1].length).toBe(2 + 120);
+      expect((await ask(m, "Encore ?")).error?.code).toBe("P0001");
+      for (let i = 0; i < 2; i++) {
+        const back = await clients.adrien.rpc("mission_reply", { p_id: m.id, p_text: `Réponse ${i}` });
+        m = back.data![0] as Claim;
+        expect((await ask(m, `Question ${i + 2} ?`)).error).toBeNull();
+      }
+      const last = await clients.adrien.rpc("mission_reply", { p_id: m.id, p_text: "Dernière réponse" });
+      m = last.data![0] as Claim;
+      expect((await ask(m, "Une 4e ?")).error?.message).toBe("Plus de question possible : il faut trier.");
+      const b = await anon.rpc("mission_brief", { p_id: m.id, p_token: m.token });
+      expect(b.data).toMatchObject({ questions_left: 0 });
+      expect((b.data as { messages: unknown[] }).messages).toHaveLength(7);
+    });
+
+    it("reply: author only, new token (old one rejected), back to demandee without an automatic line", async () => {
+      const m = await create("adrien", "À préciser");
+      await ask(m, "Quel écran ?");
+      expect((await clients.maxime.rpc("mission_reply", { p_id: m.id, p_text: "x" })).error?.code).toBe("42501");
+      const r = await clients.adrien.rpc("mission_reply", { p_id: m.id, p_text: "  La page d'accueil  " });
+      expect(r.error).toBeNull();
+      const next = r.data![0] as Claim;
+      expect(next.token).not.toBe(m.token);
+      expect((await anon.rpc("mission_brief", { p_id: m.id, p_token: m.token })).error?.code).toBe("42501");
+      expect((await row(m.id)).state).toBe("demandee");
+      expect(await msgs(m.id)).toEqual([`> ${TAG} À préciser`, "< Quel écran ?", "> La page d'accueil"]);
+      expect((await clients.adrien.rpc("mission_reply", { p_id: m.id, p_text: "encore" })).error?.message).toBe("Aucune question en attente.");
+    });
+
+    it("triage petite: the agent's short message, then « C'est parti » when the dev starts; finish: « Terminé : PR #12 »", async () => {
+      const m = await create("adrien", "Petite chose");
+      const t = await anon.rpc("mission_triage", {
+        p_id: m.id, p_token: m.token, p_size: "petite", p_lead: "lea", p_reason: "r", p_cahier: "c", p_message: "Compris,   je confie à Léa.",
+      });
+      expect(t.error).toBeNull();
+      const claim = t.data![0] as Claim;
+      expect((await finish(claim, true)).error).toBeNull();
+      const said = await msgs(m.id);
+      expect(said.slice(1)).toEqual([
+        "< Compris, je confie à Léa.",
+        expect.stringMatching(/^< C'est parti : .+ s'en occupe\.$/),
+        "< Terminé : PR #12 ouverte.",
+      ]);
+    });
+
+    it("triage without message: default line; grosse from adrien asks Maxime, from maxime asks Maxime to validate", async () => {
+      const a = await create("adrien", "Grosse d'Adrien");
+      await triage(a, "grosse");
+      expect((await msgs(a.id)).slice(1)).toEqual(["< Je demande l'accord de Maxime."]);
+      const b = await create("maxime", "Grosse de Maxime");
+      await triage(b, "grosse");
+      expect((await msgs(b.id)).slice(1)).toEqual(["< À toi de valider : Go ou Refuser dans Missions."]);
+      const go = await clients.maxime.rpc("mission_decide", { p_id: a.id, p_go: true });
+      expect(go.error).toBeNull();
+      expect((await msgs(a.id)).slice(2, 3)).toEqual(["< Maxime a validé : c'est en file."]);
+      await clients.maxime.rpc("mission_decide", { p_id: b.id, p_go: false });
+      expect((await msgs(b.id)).at(-1)).toBe("< Refusée par Maxime.");
+    });
+
+    it("ordre only: one « Ordre reçu » line, no duplicate", async () => {
+      const m = await create("adrien", "Ordre", { orderOnly: true });
+      await triage(m, "petite");
+      expect((await msgs(m.id)).slice(1)).toEqual([expect.stringMatching(/^< Ordre reçu : petite fonctionnalité pour .+\.$/)]);
+    });
+
+    it("cancel: only a request waiting for an answer; author or Maxime", async () => {
+      const m = await create("maxime", "À annuler");
+      expect((await clients.maxime.rpc("mission_cancel", { p_id: m.id })).error?.code).toBe("P0001");
+      await ask(m, "Sûr ?");
+      expect((await clients.adrien.rpc("mission_cancel", { p_id: m.id })).error?.code).toBe("42501");
+      expect((await clients.maxime.rpc("mission_cancel", { p_id: m.id })).error).toBeNull();
+      expect(await row(m.id)).toMatchObject({ state: "refusee", report_short: "Annulée." });
+      expect((await msgs(m.id)).at(-1)).toBe("< Annulée.");
+    });
+
+    it("a thread is read by its author and Maxime only; nobody writes messages directly", async () => {
+      const own = await create("maxime", "Fil de Maxime");
+      const adr = await create("adrien", "Fil d'Adrien");
+      expect((await clients.adrien.from("mission_messages").select("id").eq("mission_id", own.id)).data).toHaveLength(0);
+      expect((await clients.adrien.from("mission_messages").select("id").eq("mission_id", adr.id)).data).toHaveLength(1);
+      expect((await clients.maxime.from("mission_messages").select("id").eq("mission_id", adr.id)).data).toHaveLength(1);
+      const w = await clients.adrien.from("mission_messages").insert({ mission_id: adr.id, sender: "agent", agent_id: "adrien", text: "faux" });
+      expect(w.error).not.toBeNull();
+      expect((await anon.from("mission_messages").select("id").eq("mission_id", adr.id)).data ?? []).toHaveLength(0);
+    });
+  });
+
   it("cron job qg-missions-sweep exists with schedule */15 * * * *", () => {
     const out = localSql("select schedule || '|' || command from cron.job where jobname = 'qg-missions-sweep'");
     const [schedule, command] = out.split("|");

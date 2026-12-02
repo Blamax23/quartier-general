@@ -3,7 +3,9 @@
 import "./ui.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  cancelMission,
   createMission,
+  replyMission,
   saveProject,
   setProjectHidden,
   decideMission,
@@ -15,7 +17,7 @@ import {
   signOut,
 } from "@/app/actions";
 import type { AgentId } from "@/data/agents";
-import type { MissionRow, ProjectRow } from "@/data/missions";
+import type { MissionMessageRow, MissionRow, ProjectRow } from "@/data/missions";
 import type { RoomId } from "@/data/rooms";
 import type { ToolId } from "@/data/tools";
 import { officeViewport } from "@/engine/fit";
@@ -23,7 +25,7 @@ import { createRenderer, type ModeChoice, type Renderer } from "@/engine/rendere
 import { buildWorld } from "@/engine/world";
 import { createClient } from "@/lib/supabase/client";
 import { readCustomizations, subscribeRealtime, type ReadClient, type RealtimeClient, type RowChange } from "@/office/customization";
-import { createMissionsStore, subscribeMissions, type MissionsClient } from "@/office/missions";
+import { MESSAGES_READ, createMissionsStore, subscribeMissions, type MissionsClient } from "@/office/missions";
 import { createOfficeStore, type OfficeInit, type OfficeStore } from "@/office/store";
 import { createOfficeSource, flashAt, isAtDesk, type AgentState, type Simulation, type SimulationOptions } from "@/sim/source";
 import { AgentPanel } from "./AgentPanel";
@@ -32,6 +34,7 @@ import { AvatarEditor } from "./AvatarEditor";
 import { Clock } from "./Clock";
 import { createCommands, type MissionActions, type OfficeActions } from "./commands";
 import { Feed } from "./Feed";
+import type { SentKind } from "./MissionForm";
 import { useStoreVersion } from "./hooks";
 import { loadLogoBadges } from "./logoBadges";
 import { Signs, type SignsProps } from "./Signs";
@@ -64,12 +67,19 @@ const DEFAULT_DEPS: OfficeDeps = {
   actions: { renameAgent, saveMyLook, setToolConnected, signOut },
   realtimeClient: () => createClient() as unknown as RealtimeClient & ReadClient,
   missionsClient: () => createClient() as unknown as MissionsClient,
-  missionActions: { createMission, decideMission, retryMission, kickMissions, saveProject, setProjectHidden },
+  missionActions: {
+    createMission, decideMission, retryMission, kickMissions, replyMission, cancelMission, saveProject, setProjectHidden,
+  },
   logoImages: loadLogoBadges,
   navigate: (href) => window.location.assign(href),
 };
 
 const POP_W = 290;
+const SENT_TEXT: Record<SentKind, string> = {
+  directive: "📨 Directive envoyée",
+  ordre: "📨 Ordre envoyé (ordre only)",
+  reponse: "💬 Réponse envoyée",
+};
 const MISSIONS_MAX = 50;
 /** Les projets ne partagent pas la limite des missions : borne large, de simple sécurité. */
 const PROJECTS_MAX = 1000;
@@ -279,6 +289,10 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
         missions.load((m.data ?? []) as MissionRow[]);
         for (const row of live) missions.applyMission(row);
       }
+      const msgs = await client.from("mission_messages").select("*").order("id", { ascending: false }).limit(MESSAGES_READ);
+      if (!alive) return;
+      if (msgs.error) console.warn("[QG] discussion : lecture impossible", msgs.error);
+      else missions.applyMessages((msgs.data ?? []) as MissionMessageRow[]);
     })().catch((e) => console.warn("[QG] missions : lecture impossible", e));
     return () => {
       alive = false;
@@ -438,16 +452,19 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
             onEditLook={() => setEditingLook(true)}
             mission={{
               projects,
+              missions,
               createMission: deps.missionActions.createMission,
+              replyMission: deps.missionActions.replyMission,
+              cancelMission: deps.missionActions.cancelMission,
               navigate: deps.navigate,
               draft: missionDraft,
               onDraftChange: setMissionDraft,
               onOpen: refreshProjects,
-              onDone: (notice, orderOnly) =>
+              onDone: (kind, notice) =>
                 store.pushEvent(
                   notice
                     ? { at: new Date(), kind: "work", text: `⚠️ ${notice}` }
-                    : { at: new Date(), kind: "life", text: orderOnly ? "📨 Ordre envoyé (ordre only)" : "📨 Directive envoyée" },
+                    : { at: new Date(), kind: "life", text: SENT_TEXT[kind] },
                 ),
             }}
           />

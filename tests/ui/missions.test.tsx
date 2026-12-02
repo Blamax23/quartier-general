@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/app/actionResult";
 import type { AgentId } from "@/data/agents";
-import type { MissionRow, ProjectRow } from "@/data/missions";
+import type { MissionMessageRow, MissionRow, ProjectRow } from "@/data/missions";
 import { createMissionsStore, type MissionsClient } from "@/office/missions";
 import type { OfficeMe } from "@/office/store";
 import type { MissionActions } from "@/ui/commands";
@@ -21,6 +21,8 @@ vi.mock("@/app/actions", () => ({
   decideMission: vi.fn(async () => ({ ok: true })),
   retryMission: vi.fn(async () => ({ ok: true })),
   kickMissions: vi.fn(async () => ({ ok: true })),
+  replyMission: vi.fn(async () => ({ ok: true })),
+  cancelMission: vi.fn(async () => ({ ok: true })),
   saveProject: vi.fn(async () => ({ ok: true })),
   setProjectHidden: vi.fn(async () => ({ ok: true })),
   signOut: vi.fn(async () => undefined),
@@ -43,6 +45,7 @@ function mission(p: Partial<MissionRow> = {}): MissionRow {
     what: "Ajouter un classement en direct sur la page du rallye",
     urgent: false,
     order_only: false,
+    questions_count: 0,
     state: "en_attente_maxime",
     size: "petite",
     lead: "lea",
@@ -69,6 +72,8 @@ function fakeActions() {
     decideMission: vi.fn<MissionActions["decideMission"]>(ok),
     retryMission: vi.fn<MissionActions["retryMission"]>(ok),
     kickMissions: vi.fn<MissionActions["kickMissions"]>(ok),
+    replyMission: vi.fn<MissionActions["replyMission"]>(ok),
+    cancelMission: vi.fn<MissionActions["cancelMission"]>(ok),
     saveProject: vi.fn<MissionActions["saveProject"]>(ok),
     setProjectHidden: vi.fn<MissionActions["setProjectHidden"]>(ok),
   };
@@ -104,8 +109,17 @@ function renderBar(me: OfficeMe, rows: MissionRow[] = [], projects: ProjectRow[]
 }
 
 /** Fiche d'un agent avec la zone « Écrire à … » branchée (brouillon gardé par le harnais). */
-function renderPanel(me: OfficeMe, id: AgentId = me.agentId as AgentId, projects: ProjectRow[] = PROJECTS) {
+function renderPanel(
+  me: OfficeMe,
+  id: AgentId = me.agentId as AgentId,
+  projects: ProjectRow[] = PROJECTS,
+  rows: MissionRow[] = [],
+  messages: MissionMessageRow[] = [],
+) {
   const store = mkStore(me);
+  const missions = createMissionsStore({ me, getName: (a) => store.getName(a), playChain: vi.fn(), pushEvent: vi.fn() });
+  missions.load(rows);
+  missions.applyMessages(messages);
   const actions = fakeActions();
   const navigate = vi.fn();
   const onDone = vi.fn();
@@ -121,12 +135,22 @@ function renderPanel(me: OfficeMe, id: AgentId = me.agentId as AgentId, projects
         onOpenTool={vi.fn()}
         onRename={vi.fn(async () => null)}
         onEditLook={vi.fn()}
-        mission={{ projects, createMission: actions.createMission, navigate, draft, onDraftChange: setDraft, onDone }}
+        mission={{
+          projects,
+          missions,
+          createMission: actions.createMission,
+          replyMission: actions.replyMission,
+          cancelMission: actions.cancelMission,
+          navigate,
+          draft,
+          onDraftChange: setDraft,
+          onDone,
+        }}
       />
     );
   }
   const view = render(<Harness />);
-  return { ...view, store, actions, navigate, onDone };
+  return { ...view, store, missions, actions, navigate, onDone };
 }
 
 function openMission(what: RegExp | string = /classement en direct/) {
@@ -159,11 +183,61 @@ describe("Missions UI", () => {
       fireEvent.click(send);
     });
     expect(actions.createMission).toHaveBeenCalledWith("adrille-rallye", "abc", true, true);
-    expect(onDone).toHaveBeenCalledWith(undefined, true);
+    expect(onDone).toHaveBeenCalledWith("ordre", undefined);
     // envoyé : brouillon et coches remis à zéro
     expect(what).toHaveValue("");
     expect(within(form).getByLabelText("Urgent")).not.toBeChecked();
     expect(within(form).getByLabelText("Ordre only")).not.toBeChecked();
+  });
+
+  it("shows the thread: my messages, the agent's short replies, the project of each request", () => {
+    const m = mission({ id: "t1", author_agent: "maxime", state: "acceptee", project_id: "site-studio" });
+    const msg = (id: number, sender: "humain" | "agent", text: string): MissionMessageRow => ({
+      id, mission_id: "t1", at: "2026-12-02T10:00:00Z", sender, agent_id: "maxime", text,
+    });
+    renderPanel(MAXIME, "maxime", PROJECTS, [m], [msg(2, "agent", "Visuel seul ou page codée ?"), msg(1, "humain", "Une maquette"), msg(3, "humain", "Page codée")]);
+    const log = screen.getByRole("log", { name: "Messages avec Maxime" });
+    const items = within(log).getAllByRole("listitem");
+    expect(items.map((li) => li.className)).toEqual(["me", "agent", "me"]);
+    expect(items[0]).toHaveTextContent("Site du studio");
+    expect(items[0]).toHaveTextContent("Une maquette");
+    expect(items[1]).toHaveTextContent("Maxime · Visuel seul ou page codée ?");
+    expect(screen.queryByText(/Maxime écrit…/)).toBeNull();
+  });
+
+  it("only shows the thread of the panel's CEO", () => {
+    const msg = (id: number, agent: string): MissionMessageRow => ({
+      id, mission_id: `m-${agent}`, at: "2026-12-02T10:00:00Z", sender: "humain", agent_id: agent, text: `de ${agent}`,
+    });
+    renderPanel(MAXIME, "maxime", PROJECTS, [], [msg(1, "maxime"), msg(2, "adrien")]);
+    expect(screen.getByText("de maxime")).toBeInTheDocument();
+    expect(screen.queryByText("de adrien")).toBeNull();
+  });
+
+  it("while the agent triages, « Maxime écrit… » is shown", () => {
+    renderPanel(MAXIME, "maxime", PROJECTS, [mission({ author_agent: "maxime", state: "demandee" })]);
+    expect(screen.getByText("Maxime écrit…")).toBeInTheDocument();
+  });
+
+  it("a pending question turns the field into a reply (no project), and the request can be cancelled", async () => {
+    const q = mission({ id: "q1", author_agent: "adrien", state: "question" });
+    const { actions, onDone } = renderPanel(ADRIEN, "adrien", PROJECTS, [q]);
+    const form = screen.getByRole("form", { name: "Écrire à Adrien" });
+    expect(within(form).queryByLabelText("Projet")).toBeNull();
+    expect(within(form).queryByLabelText("Ordre only")).toBeNull();
+    const send = within(form).getByRole("button", { name: "Répondre" });
+    expect(send).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText("Ta réponse"), { target: { value: "Page codée" } });
+    await act(async () => {
+      fireEvent.click(send);
+    });
+    expect(actions.replyMission).toHaveBeenCalledWith("q1", "Page codée");
+    expect(onDone).toHaveBeenCalledWith("reponse", undefined);
+    expect(within(form).getByLabelText("Ta réponse")).toHaveValue("");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Annuler la demande" }));
+    });
+    expect(actions.cancelMission).toHaveBeenCalledWith("q1");
   });
 
   it("each account writes only on its own panel", () => {
@@ -210,7 +284,7 @@ describe("Missions UI", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Envoyer" }));
     });
-    expect(onDone).toHaveBeenCalledWith(notStarted, false);
+    expect(onDone).toHaveBeenCalledWith("directive", notStarted);
     expect(screen.getByLabelText("Directive")).toHaveValue("");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(actions.createMission).toHaveBeenCalledTimes(1);

@@ -18,6 +18,7 @@ const mission = (over: Partial<MissionRow> = {}): MissionRow => ({
   what: 'un bouton export',
   urgent: false,
   order_only: false,
+  questions_count: 0,
   state: 'demandee',
   size: null,
   lead: null,
@@ -240,6 +241,22 @@ describe('createMissionsStore', () => {
     const { store, pushEvent } = mk();
     store.applyEvent(event({ agent_id: 'robot' }));
     expect(pushEvent).not.toHaveBeenCalled();
+  });
+
+  it('applyMessages is idempotent; thread(agent) keeps one CEO thread in id order and notifies once', () => {
+    const { store } = mk();
+    const cb = vi.fn();
+    store.subscribe(cb);
+    const msg = (id: number, agent: string, sender: 'humain' | 'agent' = 'humain') =>
+      ({ id, mission_id: 'm', at: '2026-12-02T10:00:00Z', sender, agent_id: agent, text: `t${id}` });
+    store.applyMessages([msg(3, 'maxime', 'agent'), msg(1, 'maxime'), msg(2, 'adrien')]);
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(store.thread('maxime').map((m) => m.id)).toEqual([1, 3]);
+    expect(store.thread('adrien').map((m) => m.id)).toEqual([2]);
+    store.applyMessages([msg(1, 'maxime')]);
+    expect(cb).toHaveBeenCalledTimes(1);
+    store.applyMessages([{ ...msg(9, 'maxime'), sender: 'robot' as 'agent' }]);
+    expect(store.thread('maxime').map((m) => m.id)).toEqual([1, 3]);
   });
 
   it('pendingForMe counts en_attente_maxime only for maxime', () => {

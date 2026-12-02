@@ -29,7 +29,7 @@ export interface AgentPanelProps {
    * Écrire à son propre agent (Maxime ou Adrien), sur sa fiche seulement. `onOpen` est appelé
    * à l'ouverture de sa fiche (relit les projets).
    */
-  mission?: Omit<MissionFormProps, "to"> & { onOpen?(): void };
+  mission?: Omit<MissionFormProps, "to" | "agentId"> & { onOpen?(): void };
 }
 
 /** Bouton vers la fiche d'un collègue (responsable, équipe). */
@@ -151,7 +151,7 @@ export function AgentPanel(props: AgentPanelProps) {
           Modifier mon avatar
         </button>
       )}
-      {writable && <MissionForm to={name} {...mission} />}
+      {writable && <MissionForm to={name} agentId={id} {...mission} />}
 
       <h4>Son job</h4>
       <p>{p.job}</p>

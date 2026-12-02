@@ -1,12 +1,21 @@
 export type Size = 'correction' | 'petite' | 'grosse';
 export type Lead = 'lea' | 'noah' | 'jules';
 
-export interface Triage {
+export interface Classification {
   size: Size;
   lead: Lead;
   reason: string;
   cahier: string;
+  /** Message court pour l'auteur (≤ 160), facultatif. */
+  message?: string;
 }
+
+/** Question très courte (≤ 120) : la mission attendra la réponse de l'auteur. */
+export interface Question {
+  question: string;
+}
+
+export type Triage = Classification | Question;
 
 export interface RunnerReport {
   summary: string;

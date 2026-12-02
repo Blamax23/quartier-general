@@ -140,6 +140,26 @@ export async function retryMissionCore(db: SupabaseClient, dispatch: Dispatch, i
   return dispatchAll(db, dispatch, (data ?? []) as Claimed[]);
 }
 
+export async function replyMissionCore(db: SupabaseClient, dispatch: Dispatch, id: string, text: string): Promise<ActionResult> {
+  const uid = await currentUserId(db);
+  if (!uid) return EXPIRED;
+  if (typeof id !== 'string' || typeof text !== 'string') return { ok: false, error: 'Requête invalide.' };
+  const t = text.trim();
+  if (t.length < 1 || t.length > 2000) return { ok: false, error: 'La réponse doit faire entre 1 et 2000 caractères.' };
+  const { data, error } = await db.rpc('mission_reply', { p_id: id, p_text: t });
+  if (error) return mapMissionError(error, "Seul l'auteur peut répondre.");
+  return dispatchAll(db, dispatch, (data ?? []) as Claimed[], 'triage');
+}
+
+export async function cancelMissionCore(db: SupabaseClient, id: string): Promise<ActionResult> {
+  const uid = await currentUserId(db);
+  if (!uid) return EXPIRED;
+  if (typeof id !== 'string') return { ok: false, error: 'Requête invalide.' };
+  const { error } = await db.rpc('mission_cancel', { p_id: id });
+  if (error) return mapMissionError(error, "Seuls l'auteur et Maxime peuvent annuler.");
+  return { ok: true };
+}
+
 export async function saveProjectCore(
   db: SupabaseClient, id: string | null, name: string, repo: string, defaultBranch: string,
 ): Promise<ActionResult> {

@@ -97,6 +97,49 @@ test.describe("fiche agent et cadrage", () => {
     await expect(panel.getByRole("form", { name: /^Écrire à/ })).toHaveCount(0);
   });
 
+  test("la discussion affiche les bulles et la question en attente passe le champ en réponse (rien n'est envoyé)", async ({ page }) => {
+    const admin = adminClient(localEnv());
+    const what = "[qg-test] Créer une maquette pour la page produits";
+    const ins = await admin
+      .from("missions")
+      .insert({ author_agent: "maxime", project_id: "adrille-rallye", what, state: "question", questions_count: 1 })
+      .select("id")
+      .single();
+    expect(ins.error).toBeNull();
+    const id = ins.data!.id as string;
+    try {
+      const rows = [
+        { sender: "humain", text: what },
+        { sender: "agent", text: "Visuel seul ou page codée ?" },
+      ].map((r) => ({ ...r, mission_id: id, agent_id: "maxime" }));
+      expect((await admin.from("mission_messages").insert(rows)).error).toBeNull();
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await login(page);
+      await page.getByRole("button", { name: /Équipe/ }).click();
+      await page.getByRole("menu", { name: "Équipe" }).getByRole("menuitem", { name: /Maxime/ }).click();
+      const chat = page.getByRole("region", { name: "Discussion avec Maxime" });
+      const log = chat.getByRole("log", { name: "Messages avec Maxime" });
+      await expect(log.getByText("Visuel seul ou page codée ?")).toBeVisible();
+      await expect(log.getByText("Adrille Rallye")).toBeVisible();
+      const form = chat.getByRole("form", { name: "Écrire à Maxime" });
+      await expect(form.getByLabel("Ta réponse")).toBeVisible();
+      await expect(form.getByLabel("Projet")).toHaveCount(0);
+      await expect(form.getByRole("button", { name: "Annuler la demande" })).toBeVisible();
+      await form.getByLabel("Ta réponse").fill("Page codée, mobile d'abord");
+      await chat.scrollIntoViewIfNeeded();
+      const clipped = await chat.evaluate((root) =>
+        [root, ...root.querySelectorAll("*")]
+          .filter((el) => !el.matches("ol.msgs") && el.scrollWidth > el.clientWidth + 1)
+          .map((el) => `${el.tagName.toLowerCase()}.${el.className} ${el.scrollWidth}>${el.clientWidth}`),
+      );
+      expect(clipped, `éléments débordants :\n${clipped.join("\n")}`).toEqual([]);
+      await chat.screenshot({ path: "test-results/discussion-question.png" });
+    } finally {
+      await admin.from("missions").delete().eq("id", id);
+    }
+  });
+
   test("« Gérer les projets » liste les projets sans débordement (rien n'est modifié)", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await login(page);

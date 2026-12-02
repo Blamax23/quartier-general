@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { createMissionCore, decideMissionCore, kickMissionsCore, retryMissionCore, saveProjectCore, setProjectHiddenCore } from "@/app/actionsCore";
+import {
+  cancelMissionCore, createMissionCore, decideMissionCore, kickMissionsCore, replyMissionCore, retryMissionCore, saveProjectCore,
+  setProjectHiddenCore,
+} from "@/app/actionsCore";
 
 type RpcResult = { data: unknown[] | null; error: { code: string; message: string } | null };
 
@@ -161,5 +164,29 @@ describe("projects", () => {
     expect(await setProjectHiddenCore(f.db, "p1", true)).toEqual({ ok: true });
     expect(f.rpcCalls[0]).toEqual({ fn: "project_set_hidden", args: { p_id: "p1", p_hidden: true } });
     expect(await setProjectHiddenCore(f.db, "p1", "oui" as unknown as boolean)).toEqual({ ok: false, error: "Requête invalide." });
+  });
+});
+
+describe("discussion", () => {
+  it("replyMission trims, calls mission_reply and dispatches a new triage", async () => {
+    const f = fake({ rpc: { mission_reply: ok([{ id: "m1", token: "t9" }]) } });
+    const dispatch = vi.fn(async () => true);
+    expect(await replyMissionCore(f.db, dispatch, "m1", "  Page codée ")).toEqual({ ok: true });
+    expect(f.rpcCalls[0]).toEqual({ fn: "mission_reply", args: { p_id: "m1", p_text: "Page codée" } });
+    expect(dispatch).toHaveBeenCalledWith({ missionId: "m1", token: "t9", mode: "triage" });
+  });
+  it("replyMission rejects an empty answer and maps 42501", async () => {
+    const f = fake();
+    expect(await replyMissionCore(f.db, vi.fn(), "m1", "   ")).toMatchObject({ ok: false });
+    expect(f.rpcCalls).toEqual([]);
+    const denied = fake({ rpc: { mission_reply: fail("42501", "x") } });
+    expect(await replyMissionCore(denied.db, vi.fn(), "m1", "oui")).toMatchObject({ ok: false, status: 403 });
+  });
+  it("cancelMission calls mission_cancel and surfaces P0001", async () => {
+    const f = fake({ rpc: { mission_cancel: ok([]) } });
+    expect(await cancelMissionCore(f.db, "m1")).toEqual({ ok: true });
+    expect(f.rpcCalls[0]).toEqual({ fn: "mission_cancel", args: { p_id: "m1" } });
+    const refused = fake({ rpc: { mission_cancel: fail("P0001", "Seule une demande qui attend une réponse peut être annulée.") } });
+    expect(await cancelMissionCore(refused.db, "m1")).toEqual({ ok: false, error: "Seule une demande qui attend une réponse peut être annulée." });
   });
 });
