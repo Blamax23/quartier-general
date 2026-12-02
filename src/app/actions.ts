@@ -6,7 +6,7 @@ import type { ActionResult } from './actionResult';
 import { createDispatch } from '@/lib/github/dispatch';
 import {
   cancelMissionCore, createMissionCore, decideMissionCore, replyMissionCore, kickMissionsCore, renameAgentCore, retryMissionCore, saveMyLookCore, saveProjectCore,
-  setProjectHiddenCore, setToolConnectedCore,
+  setProjectHiddenCore,
 } from './actionsCore';
 
 export async function renameAgent(agentId: string, name: string): Promise<ActionResult> {
@@ -15,10 +15,6 @@ export async function renameAgent(agentId: string, name: string): Promise<Action
 
 export async function saveMyLook(look: unknown): Promise<ActionResult> {
   return saveMyLookCore(await createClient(), look);
-}
-
-export async function setToolConnected(toolId: string, connected: boolean): Promise<ActionResult> {
-  return setToolConnectedCore(await createClient(), toolId, connected);
 }
 
 export async function createMission(projectId: string, what: string, urgent: boolean, orderOnly: boolean): Promise<ActionResult> {

@@ -124,6 +124,35 @@ Un projet sans dépôt (ex. Site du studio) ne peut pas recevoir de mission dev 
    ```
 3. Les missions en attente sur ce projet peuvent alors recevoir « Go ».
 
+## Brancher un connecteur
+
+Un connecteur donne à un agent réel (`maxime`, `lea`, `noah`, `jules`) l'accès à un vrai logiciel par un serveur MCP. Le catalogue est `connectors.json` ; il est vide au départ.
+
+1. Ajoute une entrée dans `connectors.json` :
+   ```json
+   {
+     "tool": "vercel",
+     "secret": "QG_TOOL_VERCEL",
+     "access": "lecture",
+     "agents": ["lea"],
+     "server": { "type": "http", "url": "https://…", "headers": { "Authorization": "Bearer ${SECRET}" } }
+   }
+   ```
+   - `tool` : l'identifiant du logiciel dans le QG (`src/data/tools.ts`) ;
+   - `secret` : `QG_TOOL_<NOM>` ; `${SECRET}` est remplacé par sa valeur dans `url`, `headers`, `args` ou `env` ;
+   - `access` : `lecture` ou `ecriture`. **Un connecteur en écriture n'entre jamais dans le job `dev`** (Claude y exécute du code influencé par la demande) : il ne sert qu'au tri ;
+   - `server` : `{"type": "http", "url", "headers"}` ou `{"type": "stdio", "command", "args", "env"}` (commande simple, sans chemin, ex. `npx` avec une version épinglée).
+   Préfère toujours un jeton **en lecture seule et limité**.
+2. Déclare le secret dans `.github/workflows/mission.yml`, dans l'`env:` de l'étape « Connecteurs de l'agent de Maxime » (si `maxime` est dans `agents`) et/ou « Connecteurs du lead » (si un lead est dans `agents` et que l'accès est `lecture`) :
+   ```yaml
+   QG_TOOL_VERCEL: ${{ secrets.QG_TOOL_VERCEL }}
+   ```
+   Les tests (`tests/runner/files.test.ts`) vérifient que le workflow et le catalogue concordent.
+3. Crée le secret dans `qg-runner` (Settings → Secrets and variables → Actions, ou `gh secret set QG_TOOL_VERCEL --repo Blamax23/qg-runner`).
+4. Pousse le runner. À la prochaine mission de l'agent, le QG affiche le logiciel « Branché » (la fenêtre de l'outil et la fiche de l'agent).
+
+Le fichier de config MCP contient les secrets : il est écrit hors du dépôt (`$RUNNER_TEMP/qg-mcp.json`, mode 600), passé à Claude avec `--strict-mcp-config`, puis effacé juste après Claude.
+
 ## Passer à une clé API
 
 Si le jeton d'abonnement coince (conditions ou quota), crée une clé API Anthropic avec un plafond de dépense, enregistre-la dans le secret `ANTHROPIC_API_KEY` de `qg-runner` : l'action composite l'utilise en priorité, sans autre changement. Tu peux ensuite supprimer `CLAUDE_CODE_OAUTH_TOKEN`.

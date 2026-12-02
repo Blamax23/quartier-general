@@ -10,7 +10,6 @@ import { MAXIME, fakeRenderer, fakeSource, fakeWorld, type FakeRenderer } from "
 vi.mock("@/app/actions", () => ({
   renameAgent: vi.fn(async () => ({ ok: true })),
   saveMyLook: vi.fn(async () => ({ ok: true })),
-  setToolConnected: vi.fn(async () => ({ ok: true })),
   createMission: vi.fn(async () => ({ ok: true })),
   decideMission: vi.fn(async () => ({ ok: true })),
   retryMission: vi.fn(async () => ({ ok: true })),
@@ -48,7 +47,6 @@ function mount(extra: Partial<OfficeDeps> = {}, hit: AgentId | null = null, stri
   const actions = {
     renameAgent: vi.fn(async () => ({ ok: true as const })),
     saveMyLook: vi.fn(async () => ({ ok: true as const })),
-    setToolConnected: vi.fn(async () => ({ ok: true as const })),
     signOut: vi.fn(async () => undefined),
   };
   const deps: Partial<OfficeDeps> = {

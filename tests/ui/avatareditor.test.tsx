@@ -67,7 +67,7 @@ describe("AvatarEditor", () => {
   it("calls saveMyLook through the commands and reverts on failure", async () => {
     const store = mkStore();
     const saveMyLook = vi.fn(async () => ({ ok: false as const, status: 403 as const, error: "Tu ne peux modifier que ton propre avatar." }));
-    const cmds = createCommands(store, { renameAgent: vi.fn(), saveMyLook, setToolConnected: vi.fn() }, vi.fn());
+    const cmds = createCommands(store, { renameAgent: vi.fn(), saveMyLook }, vi.fn());
     const onClose = vi.fn();
     render(<AvatarEditor look={store.getLook("maxime")} onSave={cmds.saveLook} onClose={onClose} />);
     const dialog = screen.getByRole("dialog", { name: "Mon avatar" });

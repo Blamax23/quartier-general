@@ -177,7 +177,7 @@ export function AgentPanel(props: AgentPanelProps) {
                   <ToolTile tool={tool} className="mini" />
                   <span>{tool.name}</span>
                 </span>
-                <em className={on ? "ok" : ""}>{on ? "Connecté" : "À connecter"}</em>
+                <em className={on ? "ok" : ""}>{on ? "Branché" : "Pas branché"}</em>
               </button>
             </li>
           );

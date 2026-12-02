@@ -13,7 +13,6 @@ import {
   renameAgent,
   retryMission,
   saveMyLook,
-  setToolConnected,
   signOut,
 } from "@/app/actions";
 import type { AgentId } from "@/data/agents";
@@ -64,7 +63,7 @@ const DEFAULT_DEPS: OfficeDeps = {
   createRenderer,
   buildWorld,
   createSource: createOfficeSource,
-  actions: { renameAgent, saveMyLook, setToolConnected, signOut },
+  actions: { renameAgent, saveMyLook, signOut },
   realtimeClient: () => createClient() as unknown as RealtimeClient & ReadClient,
   missionsClient: () => createClient() as unknown as MissionsClient,
   missionActions: {
@@ -376,14 +375,6 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
     rendererRef.current?.pulseRoom(id);
     setPulse((p) => ({ room: id, n: (p?.n ?? 0) + 1 }));
   }, []);
-  const toggleTool = useCallback(
-    async (id: ToolId, connected: boolean) => {
-      const err = await commands.setTool(id, connected);
-      if (!err) toolEvent(store, id, connected);
-      return err;
-    },
-    [commands, store],
-  );
 
   const onCanvasMove = (e: React.MouseEvent) => {
     const id = rendererRef.current?.hitTest(e.clientX, e.clientY) ?? null;
@@ -495,7 +486,6 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
           toolId={tool}
           store={store}
           style={popStyle}
-          onToggle={toggleTool}
           onClose={closeTool}
           onOpenAgent={openAgent}
           setToolHighlight={highlight}

@@ -16,7 +16,6 @@ import { ADRIEN, MAXIME, deskStates, fakeRenderer, fakeSource, fakeWorld, mkStor
 vi.mock("@/app/actions", () => ({
   renameAgent: vi.fn(async () => ({ ok: true })),
   saveMyLook: vi.fn(async () => ({ ok: true })),
-  setToolConnected: vi.fn(async () => ({ ok: true })),
   createMission: vi.fn(async () => ({ ok: true })),
   decideMission: vi.fn(async () => ({ ok: true })),
   retryMission: vi.fn(async () => ({ ok: true })),
@@ -611,7 +610,6 @@ function mountOffice(me: OfficeMe, rows: MissionRow[], strict = false, deferProj
     actions: {
       renameAgent: vi.fn(async () => ({ ok: true as const })),
       saveMyLook: vi.fn(async () => ({ ok: true as const })),
-      setToolConnected: vi.fn(async () => ({ ok: true as const })),
       signOut: vi.fn(async () => undefined),
     },
   };

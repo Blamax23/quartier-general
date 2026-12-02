@@ -62,7 +62,7 @@ jobs:
       - name: Préparer le dossier de travail QG
         run: |
           mkdir -p "$RUNNER_TEMP/qg/action"
-          cp -R .qg-runner/scripts .qg-runner/agents "$RUNNER_TEMP/qg/"
+          cp -R .qg-runner/scripts .qg-runner/agents .qg-runner/connectors.json "$RUNNER_TEMP/qg/"
           cp -R .qg-runner/.github/actions/claude/. "$RUNNER_TEMP/qg/action/"
           rm -rf .qg-runner
 
@@ -144,6 +144,19 @@ jobs:
           cd "$RUNNER_TEMP/qg"
           node "$RUNNER_TEMP/qg/scripts/qg.mjs" event maxime "lit la demande"
 
+      # Connecteurs : un secret QG_TOOL_* par ligne, identique à runner/connectors.json
+      # (vérifié par tests/runner/files.test.ts). Aucun pour l'instant.
+      - name: Connecteurs de l'agent de Maxime
+        id: connectors
+        env:
+          MISSION_ID: ${{ inputs.mission_id }}
+          MISSION_TOKEN: ${{ inputs.token }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          cd "$RUNNER_TEMP/qg"
+          node "$RUNNER_TEMP/qg/scripts/qg.mjs" connectors maxime triage
+
       - name: Maxime trie la demande
         id: claude
         uses: ./.qg-runner/claude
@@ -161,6 +174,12 @@ jobs:
           github_token: ${{ steps.app_read.outputs.token }}
           oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          mcp_config: ${{ steps.connectors.outputs.mcp_config }}
+          mcp_tools: ${{ steps.connectors.outputs.mcp_tools }}
+
+      - name: Effacer la config des connecteurs
+        if: always()
+        run: rm -f "$RUNNER_TEMP/qg-mcp.json"
 
       - name: Enregistrer le tri
         env:
@@ -349,7 +368,7 @@ jobs:
       - name: Préparer le dossier de travail QG
         run: |
           mkdir -p "$RUNNER_TEMP/qg/action" "$RUNNER_TEMP/out" "$RUNNER_TEMP/in"
-          cp -R .qg-runner/scripts .qg-runner/agents "$RUNNER_TEMP/qg/"
+          cp -R .qg-runner/scripts .qg-runner/agents .qg-runner/connectors.json "$RUNNER_TEMP/qg/"
           cp -R .qg-runner/.github/actions/claude/. "$RUNNER_TEMP/qg/action/"
           rm -rf .qg-runner
 
@@ -392,6 +411,20 @@ jobs:
           cd "$RUNNER_TEMP/qg"
           node "$RUNNER_TEMP/qg/scripts/qg.mjs" event "$LEAD" "lit le code"
 
+      # Connecteurs du lead : lecture seule dans ce job (qg.mjs écarte ceux en écriture).
+      # Un secret QG_TOOL_* par ligne, identique à runner/connectors.json. Aucun pour l'instant.
+      - name: Connecteurs du lead
+        id: connectors
+        env:
+          MISSION_ID: ${{ inputs.mission_id }}
+          MISSION_TOKEN: ${{ inputs.token }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          LEAD: ${{ needs.prepare.outputs.lead }}
+        run: |
+          cd "$RUNNER_TEMP/qg"
+          node "$RUNNER_TEMP/qg/scripts/qg.mjs" connectors "$LEAD" dev
+
       - name: Le lead développe
         id: claude
         uses: ./.qg-runner/claude
@@ -414,6 +447,12 @@ jobs:
           github_token: ${{ github.token }}
           oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          mcp_config: ${{ steps.connectors.outputs.mcp_config }}
+          mcp_tools: ${{ steps.connectors.outputs.mcp_tools }}
+
+      - name: Effacer la config des connecteurs
+        if: always()
+        run: rm -f "$RUNNER_TEMP/qg-mcp.json"
 
       # À partir d'ici, le dépôt et l'environnement ont pu être modifiés par Claude :
       # aucune étape suivante de ce job ne reçoit de jeton.

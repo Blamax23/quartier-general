@@ -27,7 +27,7 @@ export interface RunnerReport {
 
 export interface RunnerFs {
   readFileSync(path: string, encoding: 'utf8'): string;
-  writeFileSync(path: string, data: string): void;
+  writeFileSync(path: string, data: string, options?: { mode?: number }): void;
   appendFileSync(path: string, data: string): void;
 }
 
@@ -93,3 +93,24 @@ export declare function patchTouchesGithub(text: string): boolean;
 export declare function checkPatch(text: string): string | null;
 export declare function prBody(input: { brief: unknown; report: unknown; now: number }): string;
 export declare function run(argv: string[], deps: RunDeps): Promise<number>;
+
+export type ConnectorAgent = 'maxime' | 'lea' | 'noah' | 'jules';
+export declare const CONNECTOR_AGENTS: ConnectorAgent[];
+
+export interface Connector {
+  tool: string;
+  secret: string;
+  access: 'lecture' | 'ecriture';
+  agents: ConnectorAgent[];
+  server:
+    | { type: 'stdio'; command: string; args?: string[]; env?: Record<string, string> }
+    | { type: 'http'; url: string; headers?: Record<string, string> };
+}
+
+export declare function parseConnectors(json: unknown): { connectors: Connector[]; invalid: string[] };
+export declare function planConnectors(
+  connectors: Connector[],
+  agent: string,
+  job: string,
+  env: Record<string, string | undefined>,
+): { servers: Record<string, unknown>; tools: string[]; seen: string[]; missing: string[] };

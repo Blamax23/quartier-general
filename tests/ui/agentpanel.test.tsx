@@ -12,7 +12,6 @@ function setup(id: AgentId, store: OfficeStore = mkStore(), actions: Partial<Off
   const acts: OfficeActions = {
     renameAgent: vi.fn(async () => ({ ok: true as const })),
     saveMyLook: vi.fn(async () => ({ ok: true as const })),
-    setToolConnected: vi.fn(async () => ({ ok: true as const })),
     ...actions,
   };
   const cmds = createCommands(store, acts, vi.fn());
@@ -38,8 +37,8 @@ describe("AgentPanel", () => {
     for (const s of PROFILES.victor.skills) expect(within(p).getByText(s)).toBeInTheDocument();
     const tools = within(p).getByRole("list", { name: "Outils utilisés" });
     expect(within(tools).getAllByRole("button")).toHaveLength(PROFILES.victor.tools.length);
-    expect(within(tools).getByRole("button", { name: /GitHub/ })).toHaveTextContent("Connecté");
-    expect(within(tools).getByRole("button", { name: /Linear/ })).toHaveTextContent("À connecter");
+    expect(within(tools).getByRole("button", { name: /GitHub/ })).toHaveTextContent("Branché");
+    expect(within(tools).getByRole("button", { name: /Linear/ })).toHaveTextContent("Pas branché");
     fireEvent.click(within(tools).getByRole("button", { name: /Linear/ }));
     expect(props.onOpenTool).toHaveBeenCalledWith("linear");
     expect(within(p).getByText("Au poste")).toBeInTheDocument();

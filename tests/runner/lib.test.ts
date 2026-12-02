@@ -5,7 +5,9 @@ import {
   branchName,
   eventArgs,
   finishArgs,
+  parseConnectors,
   parseTriage,
+  planConnectors,
   pgJsonLength,
   prBody,
   readReport,
@@ -573,5 +575,84 @@ describe('prBody / qg.mjs pr-body', () => {
     const { d, fs } = deps({ env: { LEAD: 'jules' } });
     expect(await run(['pr-body', 'out.md'], d)).toBe(0);
     expect(fs.store.get('out.md')).toContain('Mission du QG, travail de Jules.');
+  });
+});
+
+describe('connecteurs', () => {
+  const vercel = {
+    tool: 'vercel', secret: 'QG_TOOL_VERCEL', access: 'lecture', agents: ['lea', 'maxime'],
+    server: { type: 'http', url: 'https://mcp.example.com/vercel', headers: { Authorization: 'Bearer ${SECRET}' } },
+  };
+  const notion = {
+    tool: 'notion', secret: 'QG_TOOL_NOTION', access: 'ecriture', agents: ['lea'],
+    server: { type: 'stdio', command: 'npx', args: ['-y', 'serveur-notion@1.2.3'], env: { NOTION_TOKEN: '${SECRET}' } },
+  };
+
+  it('parseConnectors keeps valid entries and explains the rejected ones', () => {
+    const { connectors, invalid } = parseConnectors({
+      connectors: [
+        vercel,
+        notion,
+        { ...vercel },
+        { ...vercel, tool: 'x', secret: 'TOKEN' },
+        { ...vercel, tool: 'y', secret: 'QG_TOOL_Y', agents: ['nina'] },
+        { ...vercel, tool: 'z', secret: 'QG_TOOL_Z', server: { type: 'http', url: 'http://pas-https' } },
+        { ...notion, tool: 'w', secret: 'QG_TOOL_W', server: { type: 'stdio', command: '/bin/sh -c x' } },
+      ],
+    });
+    expect(connectors.map((c) => c.tool)).toEqual(['vercel', 'notion']);
+    expect(invalid).toEqual([
+      'vercel : doublon',
+      'x : secret invalide (QG_TOOL_…)',
+      'y : agents parmi maxime, lea, noah, jules',
+      'z : url https invalide',
+      'w : command invalide',
+    ]);
+    expect(parseConnectors(null)).toEqual({ connectors: [], invalid: [] });
+  });
+
+  it('planConnectors: agent only, secret required, write access never in dev, ${SECRET} substituted', () => {
+    const list = parseConnectors({ connectors: [vercel, notion] }).connectors;
+    const env = { QG_TOOL_VERCEL: 'v-secret', QG_TOOL_NOTION: 'n-secret' };
+    const triage = planConnectors(list, 'lea', 'triage', env);
+    expect(triage.tools).toEqual(['mcp__vercel', 'mcp__notion']);
+    expect(triage.servers).toEqual({
+      vercel: { type: 'http', url: 'https://mcp.example.com/vercel', headers: { Authorization: 'Bearer v-secret' } },
+      notion: { command: 'npx', args: ['-y', 'serveur-notion@1.2.3'], env: { NOTION_TOKEN: 'n-secret' } },
+    });
+    expect(planConnectors(list, 'lea', 'dev', env).seen).toEqual(['vercel']);
+    expect(planConnectors(list, 'jules', 'triage', env).tools).toEqual([]);
+    const noSecret = planConnectors(list, 'lea', 'triage', { QG_TOOL_VERCEL: '  ' });
+    expect(noSecret).toMatchObject({ tools: [], seen: [], missing: ['vercel', 'notion'] });
+  });
+
+  it('connectors command writes the MCP file (mode 600), sets outputs and reports to the QG', async () => {
+    const fetchFn = vi.fn(async () => jsonResponse(200, null));
+    const { d, fs } = deps({
+      fetchFn,
+      env: { RUNNER_TEMP: '/tmp/r', GITHUB_OUTPUT: '/gh/output', QG_TOOL_VERCEL: 'v-secret' },
+      files: { 'connectors.json': JSON.stringify({ connectors: [vercel, notion] }) },
+    });
+    expect(await run(['connectors', 'lea', 'dev'], d)).toBe(0);
+    expect(JSON.parse(fs.store.get('/tmp/r/qg-mcp.json')!).mcpServers.vercel.headers.Authorization).toBe('Bearer v-secret');
+    expect(fs.store.get('/gh/output')).toBe('mcp_config=/tmp/r/qg-mcp.json\nmcp_tools=mcp__vercel\n');
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(/\/rpc\/mission_connectors$/);
+    expect(JSON.parse(init.body as string)).toMatchObject({ p_seen: ['vercel'], p_missing: [] });
+  });
+
+  it('connectors command with nothing to plug writes nothing, reports nothing, never fails', async () => {
+    const fetchFn = vi.fn(async () => jsonResponse(500, { message: 'x' }));
+    const { d, fs } = deps({ fetchFn, env: { GITHUB_OUTPUT: '/gh/output' }, files: { 'connectors.json': '{"connectors": []}' } });
+    expect(await run(['connectors', 'maxime', 'triage'], d)).toBe(0);
+    expect(fs.store.get('/gh/output')).toBe('mcp_config=\nmcp_tools=\n');
+    expect(fetchFn).not.toHaveBeenCalled();
+    const failing = deps({
+      fetchFn,
+      env: { GITHUB_OUTPUT: '/gh/output' },
+      files: { 'connectors.json': JSON.stringify({ connectors: [vercel] }) },
+    });
+    expect(await run(['connectors', 'maxime', 'triage'], failing.d)).toBe(0);
+    expect(failing.out.some((l) => l.startsWith('::warning::'))).toBe(true);
   });
 });

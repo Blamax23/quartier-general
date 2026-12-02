@@ -751,6 +751,19 @@ button.hq-tile:hover,
 
 /* ---------- fenêtre d'un logiciel ---------- */
 
+/* fenêtre d'outil : état réel du connecteur */
+.hq-pop .conn p {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+}
+.hq-pop .conn code,
+.hq-pop .note code {
+  font-size: 11.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--paper-2);
+  overflow-wrap: anywhere;
+}
 .hq-pop {
   position: absolute;
   z-index: 6;

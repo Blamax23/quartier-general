@@ -29,7 +29,6 @@ export interface OfficeStore {
   apply(change: RowChange): void;
   setNameLocal(id: AgentId, name: string): () => void;
   setLookLocal(id: AgentId, look: Look): () => void;
-  setConnectedLocal(toolId: ToolId, connected: boolean): () => void;
   subscribe(cb: () => void): () => void;
   version(): number;
 }
@@ -101,19 +100,6 @@ export function createOfficeStore(init: OfficeInit): OfficeStore {
         if (looks[id] !== look) return;
         looks[id] = prev;
         notify();
-      };
-    },
-    setConnectedLocal(toolId, value) {
-      const prev = connected.has(toolId);
-      const set = (v: boolean) => {
-        if (v) connected.add(toolId);
-        else connected.delete(toolId);
-        notify();
-      };
-      set(value);
-      return () => {
-        if (connected.has(toolId) !== value) return;
-        set(prev);
       };
     },
     subscribe(cb) {

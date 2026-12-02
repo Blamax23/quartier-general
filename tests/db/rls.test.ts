@@ -141,15 +141,11 @@ describe("rls", () => {
     expect(marc!.name).toBe(before.get("marc")!.name);
   });
 
-  it("any authenticated account can upsert tool_connections", async () => {
-    const a = await clients.adrien.from("tool_connections").upsert({ tool_id: "rls-test-tool", connected: true }).select();
-    expect(a.error).toBeNull();
-    expect(a.data![0].updated_by).toBe(users.adrien.id);
-    const b = await clients.maxime.from("tool_connections").upsert({ tool_id: "rls-test-tool", connected: false }).select();
-    expect(b.error).toBeNull();
-    expect(b.data![0].connected).toBe(false);
-    expect(b.data![0].updated_by).toBe(users.maxime.id);
-    const an = await anon.from("tool_connections").upsert({ tool_id: "rls-test-tool", connected: true });
-    expect(an.error).not.toBeNull();
+  it("tool_connections are read-only for accounts (written by the runner only)", async () => {
+    for (const c of [clients.adrien, clients.maxime, anon]) {
+      const w = await c.from("tool_connections").upsert({ tool_id: "rls-test-tool", connected: true });
+      expect(w.error).not.toBeNull();
+    }
+    expect((await clients.maxime.from("tool_connections").select("tool_id")).error).toBeNull();
   });
 });

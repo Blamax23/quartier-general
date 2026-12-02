@@ -34,6 +34,14 @@ inputs:
     description: Clé API Anthropic (secret ANTHROPIC_API_KEY) ; prioritaire sur le jeton d'abonnement si elle est fournie.
     required: false
     default: ''
+  mcp_config:
+    description: Fichier de config MCP des connecteurs de l'agent (qg.mjs connectors), hors du dépôt ; vide = aucun connecteur.
+    required: false
+    default: ''
+  mcp_tools:
+    description: Outils MCP à autoriser en plus (mcp__<connecteur>, séparés par des virgules).
+    required: false
+    default: ''
 
 outputs:
   conclusion:
@@ -68,7 +76,9 @@ runs:
           --max-turns ${{ inputs.max_turns }}
           --permission-mode ${{ inputs.permission_mode }}
           --add-dir ${{ inputs.extra_dir }}
-          --allowedTools "${{ inputs.allowed_tools }}"
+          --allowedTools "${{ inputs.allowed_tools }}${{ inputs.mcp_tools != '' && format(',{0}', inputs.mcp_tools) || '' }}"
+          --strict-mcp-config
+          ${{ inputs.mcp_config != '' && format('--mcp-config {0}', inputs.mcp_config) || '' }}
           --disallowedTools "WebFetch,WebSearch"
 
     # L'action n'affiche pas sa sortie complète (show_full_output: false) : sans cette étape,

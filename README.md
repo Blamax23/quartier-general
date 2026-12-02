@@ -81,7 +81,7 @@ Le build télécharge la police Silkscreen depuis Google Fonts : Vercel doit avo
 - [ ] Le bureau tient dans la fenêtre (hors plein écran) : le fil de bulles, le sélecteur d'ambiance et le bouton « Plein écran » sont visibles sans défiler.
 - [ ] Avec les deux comptes ouverts côte à côte (deux navigateurs) : renommer un agent de son aile ; le nouveau nom apparaît sur l'autre compte **sans recharger** (temps réel).
 - [ ] Modifier son avatar et l'enregistrer ; le nouvel avatar apparaît sur l'autre compte **sans recharger**.
-- [ ] Ouvrir un logiciel et le connecter / déconnecter (connexion factice) ; l'état change sur l'autre compte **sans recharger**.
+- [ ] Ouvrir un logiciel : la fenêtre affiche « Branché » ou « Pas branché » (état rapporté par le runner) et, pour un connecteur du catalogue sans secret, le nom du secret à créer.
 - [ ] Laisser un onglet en arrière-plan quelques minutes, faire un changement depuis l'autre compte, revenir : l'onglet se met à jour tout seul.
 
 ## Missions réelles

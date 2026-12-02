@@ -1,0 +1,4 @@
+{
+  "$comment": "Connecteurs des agents réels (maxime, lea, noah, jules). Voir runner/README.md, « Brancher un connecteur ». Un connecteur en écriture n'entre jamais dans le job dev. Chaque secret listé ici doit aussi être déclaré dans les étapes « Connecteurs » de .github/workflows/mission.yml (vérifié par les tests).",
+  "connectors": []
+}

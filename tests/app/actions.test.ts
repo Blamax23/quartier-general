@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { handleActionResult } from "@/app/actionResult";
-import { mapDbError, renameAgentCore, saveMyLookCore, setToolConnectedCore } from "@/app/actionsCore";
+import { mapDbError, renameAgentCore, saveMyLookCore } from "@/app/actionsCore";
 import { lookSchema } from "@/data/lookSchema";
 import { AGENTS } from "@/data/agents";
 
@@ -115,15 +115,5 @@ describe("saveMyLookCore", () => {
     expect((await saveMyLookCore(fake({}).db, { hair: "x" })).ok).toBe(false);
     expect(await saveMyLookCore(fake({ user: false }).db, goodLook)).toMatchObject({ status: 401 });
     expect(await saveMyLookCore(fake({ account: null }).db, goodLook)).toMatchObject({ status: 403 });
-  });
-});
-
-describe("setToolConnectedCore", () => {
-  it("upserts a known tool, rejects unknown, 401 without session", async () => {
-    const f = fake({});
-    expect(await setToolConnectedCore(f.db, "figma", true)).toEqual({ ok: true });
-    expect(f.calls[0]).toMatchObject({ table: "tool_connections", op: "upsert", payload: { tool_id: "figma", connected: true } });
-    expect((await setToolConnectedCore(f.db, "wetransfer", true)).ok).toBe(false);
-    expect(await setToolConnectedCore(fake({ user: false }).db, "figma", true)).toMatchObject({ status: 401 });
   });
 });

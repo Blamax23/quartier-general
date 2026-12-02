@@ -2,14 +2,12 @@ import { handleActionResult, type ActionResult } from "@/app/actionResult";
 import { AGENTS, type AgentId, type Look } from "@/data/agents";
 import { lookSchema } from "@/data/lookSchema";
 import { validateName } from "@/data/names";
-import type { ToolId } from "@/data/tools";
 import type { OfficeStore } from "@/office/store";
 
 /** Actions serveur utilisées par l'interface (injectables en test). */
 export interface OfficeActions {
   renameAgent(agentId: string, name: string): Promise<ActionResult>;
   saveMyLook(look: unknown): Promise<ActionResult>;
-  setToolConnected(toolId: string, connected: boolean): Promise<ActionResult>;
 }
 
 /** Actions serveur des missions (injectables en test ; jamais le déclencheur GitHub directement). */
@@ -31,7 +29,6 @@ export interface MissionActions {
 export interface OfficeCommands {
   rename(id: AgentId, name: string): Promise<string | null>;
   saveLook(look: Look): Promise<string | null>;
-  setTool(toolId: ToolId, connected: boolean): Promise<string | null>;
 }
 
 const NETWORK_ERROR = "Enregistrement impossible, réessaie dans un instant.";
@@ -71,10 +68,6 @@ export function createCommands(
       if (!parsed.success) return "Apparence invalide.";
       const undo = store.setLookLocal(store.me.agentId, parsed.data);
       return run(undo, () => actions.saveMyLook(parsed.data));
-    },
-    async setTool(toolId, connected) {
-      const undo = store.setConnectedLocal(toolId, connected);
-      return run(undo, () => actions.setToolConnected(toolId, connected));
     },
   };
 }

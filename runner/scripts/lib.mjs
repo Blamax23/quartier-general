@@ -137,6 +137,93 @@ export function parseTriage(text) {
   return { ...TRIAGE_FALLBACK };
 }
 
+/* ---------- connecteurs (runner/connectors.json) ---------- */
+
+/** Agents réels qui peuvent recevoir un connecteur. */
+export const CONNECTOR_AGENTS = ['maxime', 'lea', 'noah', 'jules'];
+const SECRET_PLACEHOLDER = '${SECRET}';
+const isStringMap = (v) =>
+  v !== null && typeof v === 'object' && !Array.isArray(v) && Object.entries(v).every(([k, x]) => /^[A-Za-z0-9_-]{1,64}$/.test(k) && typeof x === 'string');
+
+/** Motif de rejet d'une entrée du catalogue, ou null si elle est valide. */
+function connectorProblem(c) {
+  if (!c || typeof c !== 'object') return 'entrée invalide';
+  if (typeof c.tool !== 'string' || !/^[a-z0-9-]{1,40}$/.test(c.tool)) return 'tool invalide';
+  if (typeof c.secret !== 'string' || !/^QG_TOOL_[A-Z0-9_]{1,40}$/.test(c.secret)) return `${c.tool} : secret invalide (QG_TOOL_…)`;
+  if (c.access !== 'lecture' && c.access !== 'ecriture') return `${c.tool} : access doit valoir lecture ou ecriture`;
+  if (!Array.isArray(c.agents) || c.agents.length === 0 || !c.agents.every((a) => CONNECTOR_AGENTS.includes(a))) {
+    return `${c.tool} : agents parmi ${CONNECTOR_AGENTS.join(', ')}`;
+  }
+  const s = c.server;
+  if (!s || typeof s !== 'object') return `${c.tool} : server manquant`;
+  if (s.type === 'stdio') {
+    if (typeof s.command !== 'string' || !/^[A-Za-z0-9._-]{1,40}$/.test(s.command)) return `${c.tool} : command invalide`;
+    if (s.args !== undefined && (!Array.isArray(s.args) || s.args.length > 30 || !s.args.every((a) => typeof a === 'string'))) {
+      return `${c.tool} : args invalides`;
+    }
+    if (s.env !== undefined && !isStringMap(s.env)) return `${c.tool} : env invalide`;
+  } else if (s.type === 'http') {
+    if (typeof s.url !== 'string' || !/^https:\/\/[^\s]+$/.test(s.url)) return `${c.tool} : url https invalide`;
+    if (s.headers !== undefined && !isStringMap(s.headers)) return `${c.tool} : headers invalides`;
+  } else {
+    return `${c.tool} : server.type doit valoir stdio ou http`;
+  }
+  return null;
+}
+
+/** Catalogue lu : entrées valides (sans doublon d'outil) et motifs des entrées écartées. */
+export function parseConnectors(json) {
+  const list = json && Array.isArray(json.connectors) ? json.connectors : [];
+  const connectors = [];
+  const invalid = [];
+  const seen = new Set();
+  for (const c of list) {
+    const problem = connectorProblem(c) ?? (seen.has(c.tool) ? `${c.tool} : doublon` : null);
+    if (problem) invalid.push(problem);
+    else {
+      seen.add(c.tool);
+      connectors.push(c);
+    }
+  }
+  if (json && !Array.isArray(json.connectors)) invalid.push('connectors.json : liste « connectors » absente');
+  return { connectors, invalid };
+}
+
+/** Remplace ${SECRET} dans une chaîne, un tableau ou un dictionnaire de chaînes. */
+function withSecret(value, secret) {
+  if (typeof value === 'string') return value.split(SECRET_PLACEHOLDER).join(secret);
+  if (Array.isArray(value)) return value.map((v) => withSecret(v, secret));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, withSecret(v, secret)]));
+  return value;
+}
+
+/**
+ * Connecteurs d'un agent pour un job : seuls ceux qui lui sont attribués, jamais un connecteur en
+ * écriture dans le job dev (Claude y exécute du code influencé par la demande), et seulement si
+ * leur secret est présent. Renvoie la config MCP, les outils à autoriser, et ce qui est branché
+ * (`seen`) ou attendu sans secret (`missing`).
+ */
+export function planConnectors(connectors, agent, job, env) {
+  const servers = {};
+  const tools = [];
+  const seen = [];
+  const missing = [];
+  for (const c of connectors) {
+    if (!c.agents.includes(agent)) continue;
+    if (job === 'dev' && c.access !== 'lecture') continue;
+    const secret = String(env[c.secret] ?? '').trim();
+    if (!secret) {
+      missing.push(c.tool);
+      continue;
+    }
+    const { type, ...rest } = c.server;
+    servers[c.tool] = type === 'http' ? { type: 'http', ...withSecret(rest, secret) } : withSecret(rest, secret);
+    tools.push(`mcp__${c.tool}`);
+    seen.push(c.tool);
+  }
+  return { servers, tools, seen, missing };
+}
+
 /** Branche de travail : `${lead}/${slug}-${id6}`, slug ASCII minuscule ≤ 40 caractères. */
 export function branchName(lead, what, missionId) {
   const slug =
@@ -408,6 +495,7 @@ export function prBody({ brief, report, now }) {
 
 const BRIEF_FILE = 'brief.json';
 const NEXT_FILE = 'next.json';
+const CONNECTORS_FILE = 'connectors.json';
 
 function oneLine(value) {
   return String(value ?? '').replace(/[\r\n]+/g, ' ');
@@ -454,6 +542,32 @@ const commands = {
       .join('');
     if (d.env.GITHUB_OUTPUT) d.fs.appendFileSync(d.env.GITHUB_OUTPUT, lines);
     else d.log(lines.trimEnd());
+    return 0;
+  },
+
+  /** Config MCP de l'agent pour ce job : fichier hors du dépôt, sorties mcp_config et mcp_tools. */
+  async connectors([agent, job], d) {
+    const { connectors, invalid } = parseConnectors(readJson(d.fs, CONNECTORS_FILE));
+    for (const problem of invalid) d.log(`::warning::Connecteur écarté : ${oneLine(problem)}`);
+    const plan = CONNECTOR_AGENTS.includes(agent) ? planConnectors(connectors, agent, job, d.env) : { servers: {}, tools: [], seen: [], missing: [] };
+    let path = '';
+    if (plan.tools.length > 0) {
+      path = `${d.env.RUNNER_TEMP || '.'}/qg-mcp.json`;
+      d.fs.writeFileSync(path, `${JSON.stringify({ mcpServers: plan.servers })}\n`, { mode: 0o600 });
+    }
+    d.log(`Connecteurs de ${agent} (${job}) : ${plan.seen.join(', ') || 'aucun'}${plan.missing.length ? ` ; sans secret : ${plan.missing.join(', ')}` : ''}`);
+    const lines = `mcp_config=${path}\nmcp_tools=${plan.tools.join(',')}\n`;
+    if (d.env.GITHUB_OUTPUT) d.fs.appendFileSync(d.env.GITHUB_OUTPUT, lines);
+    else d.log(lines.trimEnd());
+    // Le QG affiche l'état réel : un rapport raté ne doit jamais bloquer la mission.
+    if (d.env.MISSION_ID && plan.seen.length + plan.missing.length > 0) {
+      try {
+        const { id, token } = mission(d.env);
+        await rpc(d.env, 'mission_connectors', { p_id: id, p_token: token, p_seen: plan.seen, p_missing: plan.missing }, d.fetchFn);
+      } catch (err) {
+        d.log(`::warning::${oneLine(err instanceof Error ? err.message : err)}`);
+      }
+    }
     return 0;
   },
 
@@ -574,7 +688,7 @@ export async function run(argv, d) {
   const [name, ...args] = argv;
   const command = Object.hasOwn(commands, name ?? '') ? commands[name] : null;
   if (!command) {
-    d.log('::error::usage : qg.mjs brief | event <agent> <texte> | triage <fichier> | finish <ok|fail> [pr] [url] [aperçu] | next | check-patch <fichier> | refuse <texte> | pr-body <fichier>');
+    d.log('::error::usage : qg.mjs brief | connectors <agent> <job> | event <agent> <texte> | triage <fichier> | finish <ok|fail> [pr] [url] [aperçu] | next | check-patch <fichier> | refuse <texte> | pr-body <fichier>');
     return 2;
   }
   try {

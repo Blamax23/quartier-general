@@ -1,6 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { AGENTS } from '@/data/agents';
-import { TOOLS } from '@/data/tools';
 import { lookSchema } from '@/data/lookSchema';
 import { validateName } from '@/data/names';
 import { MISSION_NOT_STARTED, type ActionResult } from './actionResult';
@@ -62,17 +61,6 @@ export async function saveMyLookCore(db: SupabaseClient, look: unknown): Promise
     .select('agent_id');
   if (error) return mapDbError(error);
   if (!data || data.length === 0) return { ok: false, status: 403, error: 'Tu ne peux modifier que ton propre avatar.' };
-  return { ok: true };
-}
-
-export async function setToolConnectedCore(db: SupabaseClient, toolId: string, connected: boolean): Promise<ActionResult> {
-  const uid = await currentUserId(db);
-  if (!uid) return EXPIRED;
-  if (!TOOLS.some((t) => t.id === toolId) || typeof connected !== 'boolean') return { ok: false, error: 'Logiciel inconnu.' };
-  const { error } = await db
-    .from('tool_connections')
-    .upsert({ tool_id: toolId, connected, updated_by: uid, updated_at: new Date().toISOString() });
-  if (error) return mapDbError(error);
   return { ok: true };
 }
 

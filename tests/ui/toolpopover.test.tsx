@@ -1,45 +1,40 @@
 import "./setup";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { ActionResult } from "@/app/actionResult";
+import type { ConnectorInfo } from "@/data/connectors";
+import type { ToolId } from "@/data/tools";
 import type { ToolRow } from "@/office/customization";
-import { createCommands } from "@/ui/commands";
 import { ToolPopover } from "@/ui/ToolPopover";
 import { mkStore } from "./helpers";
 
-function deferred() {
-  let resolve!: (r: ActionResult) => void;
-  const promise = new Promise<ActionResult>((r) => (resolve = r));
-  return { promise, resolve };
-}
+const VERCEL: ConnectorInfo = { tool: "vercel", secret: "QG_TOOL_VERCEL", access: "lecture", agents: ["lea", "maxime"] };
 
-function setup(toolId: "github" | "whatsapp" | "godot" = "github", tools: ToolRow[] = []) {
+function setup(
+  toolId: ToolId = "github",
+  tools: ToolRow[] = [],
+  connectors: ReadonlyMap<ToolId, ConnectorInfo> = new Map(),
+) {
   const store = mkStore(undefined, tools);
-  const d = deferred();
-  const actions = {
-    renameAgent: vi.fn(),
-    saveMyLook: vi.fn(),
-    setToolConnected: vi.fn(() => d.promise),
-  };
-  const cmds = createCommands(store, actions, vi.fn());
   const highlight = vi.fn();
   const onClose = vi.fn();
   const onOpenAgent = vi.fn();
   const view = render(
-    <ToolPopover toolId={toolId} store={store} onToggle={cmds.setTool} onClose={onClose}
-      onOpenAgent={onOpenAgent} setToolHighlight={highlight} connectDelay={0} />,
+    <ToolPopover toolId={toolId} store={store} onClose={onClose} onOpenAgent={onOpenAgent}
+      setToolHighlight={highlight} connectors={connectors} />,
   );
-  return { ...view, store, d, actions, highlight, onClose, onOpenAgent };
+  return { ...view, store, highlight, onClose, onOpenAgent };
 }
 
 describe("ToolPopover", () => {
-  it("shows name, category, connector badge and the demo note", () => {
+  it("shows name, category, connector badge; no connector yet → no button, a note", () => {
     setup();
     const pop = screen.getByRole("dialog", { name: "GitHub" });
     expect(within(pop).getByText("Code")).toBeInTheDocument();
     expect(within(pop).getByText("Officiel")).toBeInTheDocument();
-    expect(within(pop).getByText(/Démo/)).toBeInTheDocument();
-    expect(within(pop).getByText("Non connecté")).toBeInTheDocument();
+    expect(within(pop).getByText("Pas branché")).toBeInTheDocument();
+    expect(within(pop).getByText(/Pas encore de connecteur pour les agents/)).toBeInTheDocument();
+    expect(within(pop).queryByRole("button", { name: /Connecter/ })).toBeNull();
+    expect(within(pop).queryByText(/Démo/)).toBeNull();
   });
 
   it("badges API and community connectors", () => {
@@ -52,34 +47,20 @@ describe("ToolPopover", () => {
     expect(screen.getByText("Communautaire")).toBeInTheDocument();
   });
 
-  it("Connecter → Connexion… → ✓ Connecté · Déconnecter when the action succeeds", async () => {
-    const { d, actions, store } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Connecter GitHub" }));
-    expect(screen.getByRole("button", { name: "Connexion…" })).toBeDisabled();
-    expect(actions.setToolConnected).toHaveBeenCalledWith("github", true);
-    await act(async () => d.resolve({ ok: true }));
-    expect(screen.getByRole("button", { name: "✓ Connecté · Déconnecter" })).toBeInTheDocument();
-    expect(store.connected.has("github")).toBe(true);
+  it("a catalogued connector without its secret explains which secret to create", () => {
+    setup("vercel", [], new Map([["vercel", VERCEL]]));
+    const pop = screen.getByRole("dialog", { name: "Vercel" });
+    expect(within(pop).getByText("Pas branché")).toBeInTheDocument();
+    expect(within(pop).getByText(/Connecteur en lecture seule, pour Léa, Maxime\./)).toBeInTheDocument();
+    expect(within(pop).getByText("QG_TOOL_VERCEL")).toBeInTheDocument();
   });
 
-  it("✓ Connecté · Déconnecter → Déconnexion… → Connecter X when the disconnect succeeds", async () => {
-    const { d, actions, store } = setup("github", [{ tool_id: "github", connected: true }]);
-    fireEvent.click(screen.getByRole("button", { name: "✓ Connecté · Déconnecter" }));
-    expect(screen.getByRole("button", { name: "Déconnexion…" })).toBeDisabled();
-    expect(screen.getByText("Connecté")).toBeInTheDocument();
-    expect(actions.setToolConnected).toHaveBeenCalledWith("github", false);
-    await act(async () => d.resolve({ ok: true }));
-    expect(screen.getByRole("button", { name: "Connecter GitHub" })).toBeInTheDocument();
-    expect(store.connected.has("github")).toBe(false);
-  });
-
-  it("reverts and shows the error when the connection is refused", async () => {
-    const { d, store } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Connecter GitHub" }));
-    await act(async () => d.resolve({ ok: false, error: "Enregistrement impossible, réessaie dans un instant." }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Enregistrement impossible");
-    expect(screen.getByRole("button", { name: "Connecter GitHub" })).toBeInTheDocument();
-    expect(store.connected.has("github")).toBe(false);
+  it("a connector reported by the runner is « Branché »", () => {
+    setup("vercel", [{ tool_id: "vercel", connected: true }], new Map([["vercel", VERCEL]]));
+    const pop = screen.getByRole("dialog", { name: "Vercel" });
+    expect(within(pop).getByText("Branché")).toBeInTheDocument();
+    expect(within(pop).getByText(/Vérifié par le runner/)).toBeInTheDocument();
+    expect(within(pop).queryByText("QG_TOOL_VERCEL")).toBeNull();
   });
 
   it("lists the tool's users, clickable to their panel", () => {

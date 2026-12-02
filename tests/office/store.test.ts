@@ -91,10 +91,6 @@ describe('createOfficeStore', () => {
     expect(s.getName('lucas')).toBe('Luc');
     undo();
     expect(s.getName('lucas')).toBe(def('lucas').defaultName);
-    const undoT = s.setConnectedLocal('stripe', true);
-    expect(s.connected.has('stripe')).toBe(true);
-    undoT();
-    expect(s.connected.has('stripe')).toBe(false);
     const look = { ...def('lucas').look, shirt: '#010203' };
     const undoL = s.setLookLocal('lucas', look);
     expect(s.getLook('lucas').shirt).toBe('#010203');
@@ -115,19 +111,6 @@ describe('createOfficeStore : annulation et robustesse', () => {
     undo();
     expect(s.getName('lucas')).toBe('Lucas B');
     expect(cb).not.toHaveBeenCalled();
-  });
-  it('undo de l’outil ne écrase pas un changement temps réel plus récent', () => {
-    const s = mk();
-    const undo = s.setConnectedLocal('stripe', true);
-    s.apply({ table: 'tool_connections', row: { tool_id: 'stripe', connected: false } });
-    s.apply({ table: 'tool_connections', row: { tool_id: 'stripe', connected: true } });
-    s.apply({ table: 'tool_connections', row: { tool_id: 'stripe', connected: false } });
-    undo();
-    expect(s.connected.has('stripe')).toBe(false);
-    const undo2 = s.setConnectedLocal('github', true);
-    s.apply({ table: 'tool_connections', row: { tool_id: 'github', connected: false } });
-    undo2();
-    expect(s.connected.has('github')).toBe(false);
   });
   it('undo du look ne écrase pas un changement temps réel plus récent', () => {
     const s = mk();

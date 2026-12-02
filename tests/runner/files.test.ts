@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parseConnectors, type Connector } from '../../runner/scripts/lib.mjs';
 
 const ROOT = join(__dirname, '..', '..');
 const RUNNER = join(ROOT, 'runner');
@@ -17,6 +18,7 @@ const REQUIRED = [
   'README.md',
   'scripts/qg.mjs',
   'scripts/lib.mjs',
+  'connectors.json',
 ];
 
 function walk(dir: string): string[] {
@@ -243,5 +245,41 @@ describe('runner/ (dépôt qg-runner)', () => {
       expect(text).toMatch(/branche par défaut/);
       expect(text).toMatch(/\(QG\) : /);
     }
+  });
+
+  it('connectors: valid catalog; each connector step declares exactly its secrets; write access never reaches dev', () => {
+    const { connectors, invalid } = parseConnectors(JSON.parse(read(join(RUNNER, 'connectors.json'))));
+    expect(invalid).toEqual([]);
+    const yaml = read(WORKFLOW);
+    const all = jobs(yaml);
+    const step = (job: string, name: string) => {
+      const found = all[job].split('\n      - name: ').find((st) => st.startsWith(name));
+      expect(found, `étape « ${name} » absente du job ${job}`).toBeDefined();
+      return found!;
+    };
+    const declared = (text: string) => [...text.matchAll(/(QG_TOOL_[A-Z0-9_]+): \$\{\{ secrets\.(QG_TOOL_[A-Z0-9_]+) \}\}/g)].map((m) => {
+      expect(m[1]).toBe(m[2]);
+      return m[1];
+    });
+    const wanted = (pick: (c: Connector) => boolean) => connectors.filter(pick).map((c) => c.secret).sort();
+
+    const triage = step('triage', "Connecteurs de l'agent de Maxime");
+    expect(declared(triage).sort()).toEqual(wanted((c) => c.agents.includes('maxime')));
+    expect(triage).toMatch(/qg\.mjs" connectors maxime triage/);
+    const dev = step('dev', 'Connecteurs du lead');
+    expect(declared(dev).sort()).toEqual(wanted((c) => c.access === 'lecture' && c.agents.some((a) => a !== 'maxime')));
+    expect(dev).toMatch(/qg\.mjs" connectors "\$LEAD" dev/);
+    for (const c of connectors.filter((x) => x.access === 'ecriture')) expect(all.dev).not.toContain(c.secret);
+
+    // aucun secret de connecteur ailleurs que dans ces deux étapes
+    const elsewhere = yaml.replace(triage, '').replace(dev, '');
+    expect(elsewhere).not.toMatch(/secrets\.QG_TOOL_/);
+    // la config (qui contient les secrets) est passée à Claude puis effacée, dans les deux jobs
+    for (const job of ['triage', 'dev']) {
+      expect(all[job]).toMatch(/mcp_config: \$\{\{ steps\.connectors\.outputs\.mcp_config \}\}/);
+      expect(step(job, 'Effacer la config des connecteurs')).toMatch(/if: always\(\)[\s\S]*rm -f "\$RUNNER_TEMP\/qg-mcp\.json"/);
+    }
+    // Claude n'utilise que les serveurs MCP fournis par le QG
+    expect(read(CLAUDE_ACTION)).toMatch(/--strict-mcp-config/);
   });
 });

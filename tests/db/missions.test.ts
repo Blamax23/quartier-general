@@ -836,6 +836,27 @@ describe("missions", () => {
     });
   });
 
+  it("mission_connectors: the runner reports plugged / missing connectors with the mission token only", async () => {
+    const m = await create("maxime", "Connecteurs");
+    const report = (token: string, seen: string[], missing: string[]) =>
+      anon.rpc("mission_connectors", { p_id: m.id, p_token: token, p_seen: seen, p_missing: missing });
+    try {
+      expect((await report("faux", ["qg-test-a"], [])).error?.code).toBe("42501");
+      expect((await report(m.token, ["qg-test-a"], ["qg-test-b"])).error).toBeNull();
+      const rows = await admin.from("tool_connections").select("tool_id, connected").in("tool_id", ["qg-test-a", "qg-test-b"]).order("tool_id");
+      expect(rows.data).toEqual([
+        { tool_id: "qg-test-a", connected: true },
+        { tool_id: "qg-test-b", connected: false },
+      ]);
+      expect((await report(m.token, [], ["qg-test-a"])).error).toBeNull();
+      expect((await admin.from("tool_connections").select("connected").eq("tool_id", "qg-test-a").single()).data!.connected).toBe(false);
+      expect((await report(m.token, ["Pas Valide"], [])).error?.code).toBe("P0001");
+      expect((await clients.maxime.rpc("mission_connectors", { p_id: m.id, p_token: m.token, p_seen: [], p_missing: [] })).error).not.toBeNull();
+    } finally {
+      await admin.from("tool_connections").delete().in("tool_id", ["qg-test-a", "qg-test-b"]);
+    }
+  });
+
   it("cron job qg-missions-sweep exists with schedule */15 * * * *", () => {
     const out = localSql("select schedule || '|' || command from cron.job where jobname = 'qg-missions-sweep'");
     const [schedule, command] = out.split("|");
