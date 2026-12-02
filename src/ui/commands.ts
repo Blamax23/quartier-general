@@ -14,7 +14,7 @@ export interface OfficeActions {
 
 /** Actions serveur des missions (injectables en test ; jamais le déclencheur GitHub directement). */
 export interface MissionActions {
-  createMission(projectId: string, what: string, urgent: boolean): Promise<ActionResult>;
+  createMission(projectId: string, what: string, urgent: boolean, orderOnly: boolean): Promise<ActionResult>;
   decideMission(id: string, go: boolean): Promise<ActionResult>;
   retryMission(id: string): Promise<ActionResult>;
   kickMissions(): Promise<ActionResult>;

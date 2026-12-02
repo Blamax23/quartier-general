@@ -72,6 +72,11 @@ function chainFor(prev: MissionState | undefined, row: MissionRow): ChainStep[] 
     }
     case 'terminee':
     case 'echouee': {
+      // ordre-test : aucun lead n'a travaillé, l'agent de Maxime rend seulement compte à l'auteur
+      if (row.order_only) {
+        if (!author || author === 'maxime') return [];
+        return [['maxime', author, row.state === 'terminee' ? `ordre bien reçu : ${what}` : `ordre non reçu : ${what}`]];
+      }
       const steps: ChainStep[] = [];
       if (lead) steps.push([lead, 'maxime', `compte rendu : ${what}`]);
       if (author && author !== 'maxime') {

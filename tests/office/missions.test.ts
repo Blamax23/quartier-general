@@ -17,6 +17,7 @@ const mission = (over: Partial<MissionRow> = {}): MissionRow => ({
   project_id: 'p1',
   what: 'un bouton export',
   urgent: false,
+  order_only: false,
   state: 'demandee',
   size: null,
   lead: null,
@@ -124,6 +125,24 @@ describe('createMissionsStore', () => {
     const b = mission({ author_agent: 'maxime', state: 'demandee', lead: null });
     store.load([b]);
     store.applyMission({ ...b, state: 'terminee' });
+    expect(playChain).not.toHaveBeenCalled();
+  });
+
+  it('ordre only: terminee/echouee play only maxime → author (ordre reçu / non reçu), never the lead', () => {
+    const { store, playChain } = mk();
+    const a = mission({ order_only: true, state: 'demandee', lead: null, what: 'o' });
+    store.load([a]);
+    store.applyMission({ ...a, state: 'terminee', lead: 'noah', last_activity_at: '2026-11-14T12:00:00.000Z' });
+    expect(playChain).toHaveBeenCalledWith([['maxime', 'adrien', 'ordre bien reçu : o']]);
+    playChain.mockClear();
+    const b = mission({ order_only: true, state: 'demandee', lead: null, what: 'p' });
+    store.load([b]);
+    store.applyMission({ ...b, state: 'echouee' });
+    expect(playChain).toHaveBeenCalledWith([['maxime', 'adrien', 'ordre non reçu : p']]);
+    playChain.mockClear();
+    const c = mission({ order_only: true, author_agent: 'maxime', state: 'demandee', lead: null });
+    store.load([c]);
+    store.applyMission({ ...c, state: 'terminee', lead: 'lea' });
     expect(playChain).not.toHaveBeenCalled();
   });
 

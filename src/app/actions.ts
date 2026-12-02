@@ -20,8 +20,8 @@ export async function setToolConnected(toolId: string, connected: boolean): Prom
   return setToolConnectedCore(await createClient(), toolId, connected);
 }
 
-export async function createMission(projectId: string, what: string, urgent: boolean): Promise<ActionResult> {
-  return createMissionCore(await createClient(), createDispatch(), projectId, what, urgent);
+export async function createMission(projectId: string, what: string, urgent: boolean, orderOnly: boolean): Promise<ActionResult> {
+  return createMissionCore(await createClient(), createDispatch(), projectId, what, urgent, orderOnly);
 }
 
 export async function decideMission(id: string, go: boolean): Promise<ActionResult> {

@@ -69,4 +69,31 @@ test.describe("fiche agent et cadrage", () => {
     }
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(970);
   });
+
+  test("sa propre fiche propose « Écrire à Maxime » avec Urgent et Ordre only, sans débordement (rien n'est envoyé)", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await login(page);
+    await expect(page.getByRole("button", { name: /Demander/ })).toHaveCount(0);
+    await page.getByRole("button", { name: /Équipe/ }).click();
+    await page.getByRole("menu", { name: "Équipe" }).getByRole("menuitem", { name: /Maxime/ }).click();
+    const panel = page.locator(".hq-panel");
+    const form = panel.getByRole("form", { name: "Écrire à Maxime" });
+    await expect(form).toBeVisible();
+    await form.getByLabel("Directive").fill("Corriger une faute dans le titre de la page d'accueil");
+    await form.getByLabel("Ordre only").check();
+    await expect(form.getByText(/sans développement ni PR/)).toBeVisible();
+    await expect(form.getByRole("button", { name: "Envoyer" })).toBeEnabled();
+    await form.scrollIntoViewIfNeeded();
+    const clipped = await form.evaluate((root) =>
+      [root, ...root.querySelectorAll("*")]
+        .filter((el) => el.scrollWidth > el.clientWidth + 1)
+        .map((el) => `${el.tagName.toLowerCase()}.${el.className} ${el.scrollWidth}>${el.clientWidth}`),
+    );
+    expect(clipped, `éléments débordants dans le formulaire :\n${clipped.join("\n")}`).toEqual([]);
+    await panel.screenshot({ path: "test-results/fiche-ecrire-a-maxime.png" });
+    // une autre fiche n'a pas de zone d'écriture
+    await page.getByRole("button", { name: /Équipe/ }).click();
+    await page.getByRole("menu", { name: "Équipe" }).getByRole("menuitem", { name: /Adrien/ }).click();
+    await expect(panel.getByRole("form", { name: /^Écrire à/ })).toHaveCount(0);
+  });
 });

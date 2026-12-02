@@ -45,6 +45,8 @@ export interface MissionRow {
   project_id: string;
   what: string;
   urgent: boolean;
+  /** Ordre-test : trié par l'agent de Maxime, jamais développé. */
+  order_only: boolean;
   state: MissionState;
   size: MissionSize | null;
   lead: LeadId | null;

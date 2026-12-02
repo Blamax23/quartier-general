@@ -100,11 +100,13 @@ async function dispatchAll(db: SupabaseClient, dispatch: Dispatch, rows: Claimed
 }
 
 export async function createMissionCore(
-  db: SupabaseClient, dispatch: Dispatch, projectId: string, what: string, urgent: boolean,
+  db: SupabaseClient, dispatch: Dispatch, projectId: string, what: string, urgent: boolean, orderOnly: boolean,
 ): Promise<ActionResult> {
   const uid = await currentUserId(db);
   if (!uid) return EXPIRED;
-  if (typeof projectId !== 'string' || typeof what !== 'string' || typeof urgent !== 'boolean') return { ok: false, error: 'Requête invalide.' };
+  if (typeof projectId !== 'string' || typeof what !== 'string' || typeof urgent !== 'boolean' || typeof orderOnly !== 'boolean') {
+    return { ok: false, error: 'Requête invalide.' };
+  }
   const text = what.trim();
   if (text.length < 3 || text.length > 2000) return { ok: false, error: 'La demande doit faire entre 3 et 2000 caractères.' };
 
@@ -112,7 +114,9 @@ export async function createMissionCore(
   if (readErr) return mapDbError(readErr);
   if (!(projects ?? []).some((p) => p.id === projectId)) return { ok: false, error: 'Projet inconnu.' };
 
-  const { data, error } = await db.rpc('mission_create', { p_project: projectId, p_what: text, p_urgent: urgent });
+  const { data, error } = await db.rpc('mission_create', {
+    p_project: projectId, p_what: text, p_urgent: urgent, p_order_only: orderOnly,
+  });
   if (error) return mapMissionError(error, 'Compte inconnu, reconnecte-toi.');
   if (!data || data.length === 0) return { ok: false, error: "Enregistrement impossible, réessaie dans un instant." };
   return dispatchAll(db, dispatch, data as Claimed[], 'triage');

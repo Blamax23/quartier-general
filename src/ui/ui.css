@@ -219,17 +219,6 @@ body {
 
 /* ---------- missions : Demander, liste, fiche ---------- */
 
-.hq-nav .mb > button.ask {
-  background: #62b37c;
-  border-color: var(--ink);
-  color: #fff;
-  box-shadow: 0 2px 0 var(--ink);
-}
-.hq-nav .mb > button.ask:hover,
-.hq-nav .mb.open > button.ask {
-  background: #4f9a67;
-  border-color: var(--ink);
-}
 .hq-pill {
   display: inline-block;
   min-width: 16px;
@@ -245,7 +234,6 @@ body {
   vertical-align: middle;
 }
 /* ancrés à droite de leur bouton, bornés à la fenêtre : jamais de débordement sur écran étroit */
-.hq-ask,
 .hq-missions {
   left: auto;
   right: 0;
@@ -253,22 +241,27 @@ body {
   max-width: calc(100vw - 24px);
   box-sizing: border-box;
 }
-.hq-ask {
+/* écrire à son agent, dans sa propre fiche */
+.hq-write {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  margin-top: 12px;
   padding: 10px 12px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper-2);
 }
-.hq-ask h5 {
-  margin: 4px 0 6px;
+.hq-panel .hq-write h4 {
+  margin: 2px 0 6px;
 }
-.hq-ask > label:not(.chk) {
+.hq-write > label:not(.chk) {
   font: 10px/1 var(--pixel);
   text-transform: uppercase;
   margin-top: 6px;
 }
-.hq-ask textarea,
-.hq-ask select {
+.hq-write textarea,
+.hq-write select {
   font: 13px/1.4 var(--sans);
   color: var(--ink);
   padding: 6px 8px;
@@ -277,14 +270,23 @@ body {
   background: #fff;
   resize: vertical;
 }
-.hq-ask .chk {
+.hq-write .chks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.hq-write .note {
+  font-size: 12px;
+  color: var(--muted);
+}
+.hq-write .chk {
   display: flex;
   align-items: center;
   gap: 6px;
   margin-top: 8px;
   font-weight: 700;
 }
-.hq-ask .cbtn {
+.hq-write .cbtn {
   margin-top: 10px;
 }
 .hq-missions .logs li {
@@ -352,6 +354,9 @@ body {
   align-items: center;
   gap: 8px;
   margin: 6px 0 4px;
+}
+.hq-missions .oo {
+  color: #7a4fc4;
 }
 .hq-missions .mh small {
   color: var(--muted);

@@ -8,6 +8,7 @@ import type { ToolId } from "@/data/tools";
 import type { OfficeStore } from "@/office/store";
 import type { AgentState } from "@/sim/source";
 import { AvatarCanvas } from "./AvatarCanvas";
+import { MissionForm, type MissionFormProps } from "./MissionForm";
 import { TOOL_BY_ID, dotState, roomOfAgent, totalUnder, wingOfAgent } from "./agentInfo";
 import { useStoreVersion, useTick } from "./hooks";
 import { ToolTile } from "./ToolsBar";
@@ -24,6 +25,11 @@ export interface AgentPanelProps {
   /** Renvoie null si le renommage est accepté, sinon le message d'erreur. */
   onRename(id: AgentId, name: string): Promise<string | null>;
   onEditLook(): void;
+  /**
+   * Écrire à son propre agent (Maxime ou Adrien), sur sa fiche seulement. `onOpen` est appelé
+   * à l'ouverture de sa fiche (relit les projets).
+   */
+  mission?: Omit<MissionFormProps, "to"> & { onOpen?(): void };
 }
 
 /** Bouton vers la fiche d'un collègue (responsable, équipe). */
@@ -79,7 +85,7 @@ function RenameForm({ current, onSubmit, onCancel }: { current: string; onSubmit
 
 /** Fiche agent : avatar, poste, activité, job, compétences, outils, responsable et équipe. */
 export function AgentPanel(props: AgentPanelProps) {
-  const { id, store, agents, onClose, onOpenAgent, onOpenTool, onRename, onEditLook } = props;
+  const { id, store, agents, onClose, onOpenAgent, onOpenTool, onRename, onEditLook, mission } = props;
   useStoreVersion(store);
   const [renaming, setRenaming] = useState(Boolean(props.startRenaming));
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +99,11 @@ export function AgentPanel(props: AgentPanelProps) {
   const pole = (SIGNS[room.id].t || room.id).replace("ADRIEN · CEO", "DIRECTION");
   const total = totalUnder(id);
   const n = p.team.length;
+  const writable = isMe && mission !== undefined;
+  const onMissionOpen = mission?.onOpen;
+  useEffect(() => {
+    if (writable) onMissionOpen?.();
+  }, [writable, onMissionOpen]);
   const charge = `À SA CHARGE${n ? ` · ${n} DIRECT${n > 1 ? "S" : ""}${total > n ? ` · ${total} AU TOTAL` : ""}` : ""}`;
 
   async function rename(value: string) {
@@ -140,6 +151,7 @@ export function AgentPanel(props: AgentPanelProps) {
           Modifier mon avatar
         </button>
       )}
+      {writable && <MissionForm to={name} {...mission} />}
 
       <h4>Son job</h4>
       <p>{p.job}</p>

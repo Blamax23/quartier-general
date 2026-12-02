@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentId } from "@/data/agents";
 import type { ProjectRow } from "@/data/missions";
 import type { RoomId } from "@/data/rooms";
@@ -10,11 +10,10 @@ import type { AgentState } from "@/sim/source";
 import type { MissionActions } from "./commands";
 import { useStoreVersion } from "./hooks";
 import { JournalMenu, PolesMenu, TeamMenu } from "./Menus";
-import { MissionForm } from "./MissionForm";
 import { MissionsPanel } from "./MissionsPanel";
 import { QgLogo } from "./QgLogo";
 
-type MenuId = "team" | "poles" | "journal" | "missions" | "ask";
+type MenuId = "team" | "poles" | "journal" | "missions";
 const MENUS: { id: MenuId; label: string }[] = [
   { id: "team", label: "Équipe" },
   { id: "poles", label: "Pôles" },
@@ -29,7 +28,7 @@ export interface TopBarProps {
   /** Appelé à l'ouverture d'un menu (ferme la fenêtre d'outil). */
   onMenuOpen?(): void;
   signOutAction(): void | Promise<void>;
-  /** Appelé à l'ouverture de « Missions » ou de « Demander » (relit les projets). */
+  /** Appelé à l'ouverture de « Missions » (relit les projets). */
   onMissionsOpen?(): void;
   missions: MissionsStore;
   projects: readonly ProjectRow[];
@@ -37,7 +36,7 @@ export interface TopBarProps {
   navigate(href: string): void;
 }
 
-/** Barre de navigation : logo, titre, menus Équipe / Pôles / Journal / Missions, Demander, compte et déconnexion. */
+/** Barre de navigation : logo, titre, menus Équipe / Pôles / Journal / Missions, compte et déconnexion. */
 export function TopBar({
   store,
   agents,
@@ -57,21 +56,15 @@ export function TopBar({
   const pending = store.me.agentId === "maxime" ? missions.pendingForMe() : 0;
   const [open, setOpen] = useState<MenuId | null>(null);
   const nav = useRef<HTMLElement>(null);
-  /** Brouillon ou envoi en cours dans « Demander » : ni clic extérieur ni Échap ne le referment. */
-  const askLocked = useRef(false);
-  const onAskLock = useCallback((locked: boolean) => {
-    askLocked.current = locked;
-  }, []);
 
   // un clic hors de la barre ou Échap referme le menu
   useEffect(() => {
     if (!open) return;
-    const keep = () => open === "ask" && askLocked.current;
     const onDown = (e: PointerEvent) => {
-      if (nav.current && !nav.current.contains(e.target as Node) && !keep()) setOpen(null);
+      if (nav.current && !nav.current.contains(e.target as Node)) setOpen(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !keep()) setOpen(null);
+      if (e.key === "Escape") setOpen(null);
     };
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
@@ -85,7 +78,7 @@ export function TopBar({
     const next = open === id ? null : id;
     setOpen(next);
     if (next) onMenuOpen?.();
-    if (next === "missions" || next === "ask") onMissionsOpen?.();
+    if (next === "missions") onMissionsOpen?.();
   };
   const pick = <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => {
     setOpen(null);
@@ -131,28 +124,6 @@ export function TopBar({
             projects={projects}
             actions={missionActions}
             navigate={navigate}
-          />
-        )}
-      </div>
-      <div className={`mb${open === "ask" ? " open" : ""}`}>
-        <button type="button" className="ask" aria-haspopup="true" aria-expanded={open === "ask"} onClick={() => toggle("ask")}>
-          ✚ Demander
-        </button>
-        {open === "ask" && (
-          <MissionForm
-            projects={projects}
-            createMission={missionActions.createMission}
-            navigate={navigate}
-            onLockChange={onAskLock}
-            onDone={(notice) => {
-              askLocked.current = false;
-              setOpen(null);
-              store.pushEvent(
-                notice
-                  ? { at: new Date(), kind: "work", text: `⚠️ ${notice}` }
-                  : { at: new Date(), kind: "life", text: "📨 Demande envoyée" },
-              );
-            }}
           />
         )}
       </div>

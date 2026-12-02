@@ -38,11 +38,16 @@ async function clearTestMissions() {
   expect(error).toBeNull();
 }
 
-async function create(who: Who, what: string, opt: { project?: string; urgent?: boolean } = {}): Promise<Claim> {
+async function create(
+  who: Who,
+  what: string,
+  opt: { project?: string; urgent?: boolean; orderOnly?: boolean } = {},
+): Promise<Claim> {
   const { data, error } = await clients[who].rpc("mission_create", {
     p_project: opt.project ?? REPO_PROJECT,
     p_what: `${TAG} ${what}`,
     p_urgent: opt.urgent ?? false,
+    p_order_only: opt.orderOnly ?? false,
   });
   expect(error).toBeNull();
   expect(data).toHaveLength(1);
@@ -152,26 +157,28 @@ describe("missions", () => {
   });
 
   it("rejects what shorter than 3 or longer than 2000 characters", async () => {
-    const short = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: "ab", p_urgent: false });
+    const short = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: "ab", p_urgent: false, p_order_only: false });
     expect(short.error?.code).toBe("P0001");
     // 3 caractères après suppression des espaces
-    const padded = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: "   ab   ", p_urgent: false });
+    const padded = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: "   ab   ", p_urgent: false, p_order_only: false });
     expect(padded.error?.code).toBe("P0001");
-    const nul = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: null, p_urgent: false });
+    const nul = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: null, p_urgent: false, p_order_only: false });
     expect(nul.error?.code).toBe("P0001");
     const long = await clients.adrien.rpc("mission_create", {
       p_project: REPO_PROJECT,
       p_what: `${TAG} ${"x".repeat(2000)}`,
       p_urgent: false,
+      p_order_only: false,
     });
     expect(long.error?.code).toBe("P0001");
     const ok = await clients.adrien.rpc("mission_create", {
       p_project: REPO_PROJECT,
       p_what: `${TAG}${"x".repeat(2000 - TAG.length)}`,
       p_urgent: false,
+      p_order_only: false,
     });
     expect(ok.error).toBeNull();
-    const anonCreate = await anon.rpc("mission_create", { p_project: REPO_PROJECT, p_what: `${TAG} anon`, p_urgent: false });
+    const anonCreate = await anon.rpc("mission_create", { p_project: REPO_PROJECT, p_what: `${TAG} anon`, p_urgent: false, p_order_only: false });
     expect(anonCreate.error).not.toBeNull();
   });
 
@@ -553,6 +560,93 @@ describe("missions", () => {
     const ok = await fin({ pr: null, preview: null });
     expect(ok.error).toBeNull();
     expect((await row(c.id)).state).toBe("terminee");
+  });
+
+  describe("ordre only", () => {
+    it("create stores order_only and the brief exposes it", async () => {
+      const m = await create("adrien", "Ordre test", { orderOnly: true, urgent: true });
+      const r = await row(m.id);
+      expect(r).toMatchObject({ order_only: true, urgent: true, state: "demandee", author_agent: "adrien" });
+      const b = await anon.rpc("mission_brief", { p_id: m.id, p_token: m.token });
+      expect(b.error).toBeNull();
+      expect(b.data).toMatchObject({ order_only: true });
+      const plain = await create("adrien", "Demande normale");
+      expect((await row(plain.id)).order_only).toBe(false);
+    });
+
+    it("triage grosse on a repo project → terminee « Ordre reçu », no claim, event from maxime", async () => {
+      const m = await create("adrien", "Ordre grosse", { orderOnly: true });
+      const t = await triage(m, "grosse", "noah");
+      expect(t.error).toBeNull();
+      expect(t.data ?? []).toHaveLength(0);
+      const r = await row(m.id);
+      expect(r).toMatchObject({ state: "terminee", size: "grosse", lead: "noah", pr_url: null });
+      expect(r.finished_at).not.toBeNull();
+      expect(r.report_short).toMatch(/^Ordre reçu : grosse fonctionnalité, aurait été confiée à /);
+      expect(r.report.summary).toMatch(/Aucun développement lancé/);
+      expect(r.report.failure).toBeUndefined();
+      const ev = await admin.from("mission_events").select("agent_id, text").eq("mission_id", m.id);
+      expect(ev.data).toEqual([{ agent_id: "maxime", text: "a bien reçu l'ordre (ordre only)" }]);
+    });
+
+    it("triage petite never enters the queue, even on a free repo", async () => {
+      const m = await create("maxime", "Ordre petite", { orderOnly: true });
+      const t = await triage(m, "petite");
+      expect(t.error).toBeNull();
+      expect(t.data ?? []).toHaveLength(0);
+      expect((await row(m.id)).state).toBe("terminee");
+      const queued = await admin.from("missions").select("id").like("what", `${TAG}%`).in("state", ["acceptee", "en_cours"]);
+      expect(queued.data ?? []).toHaveLength(0);
+    });
+
+    it("triage on a project without repo → terminee too (no question to Maxime)", async () => {
+      const m = await create("adrien", "Ordre sans dépôt", { orderOnly: true, project: NO_REPO_PROJECT });
+      expect((await triage(m, "petite")).error).toBeNull();
+      expect((await row(m.id)).state).toBe("terminee");
+    });
+
+    it("runner fallback (grosse + « tri impossible ») → echouee « Ordre non reçu »", async () => {
+      const m = await create("adrien", "Ordre illisible", { orderOnly: true });
+      const t = await anon.rpc("mission_triage", {
+        p_id: m.id, p_token: m.token, p_size: "grosse", p_lead: "lea", p_reason: "tri impossible", p_cahier: "",
+      });
+      expect(t.error).toBeNull();
+      const r = await row(m.id);
+      expect(r).toMatchObject({ state: "echouee", size: null, lead: null });
+      expect(r.report_short).toMatch(/^Ordre non reçu/);
+      expect(r.report).toMatchObject({ failure: "tri impossible" });
+    });
+
+    it("retry of a failed order → back to triage (mode triage), never to the dev queue", async () => {
+      const m = await create("adrien", "Ordre à relancer", { orderOnly: true });
+      const upd = await admin
+        .from("missions")
+        .update({ state: "echouee", size: "petite", lead: "lea", finished_at: new Date().toISOString() })
+        .eq("id", m.id);
+      expect(upd.error).toBeNull();
+      const ok = await clients.maxime.rpc("mission_retry", { p_id: m.id });
+      expect(ok.error).toBeNull();
+      expect(ok.data).toHaveLength(1);
+      expect(ok.data![0]).toMatchObject({ id: m.id, mode: "triage" });
+      const r = await row(m.id);
+      expect(r).toMatchObject({ state: "demandee", size: null, lead: null, cahier: null, finished_at: null });
+    });
+
+    it("sweep: stale order (demandee > 30 min) → echouee « Ordre non reçu : délai dépassé »", async () => {
+      const m = await create("adrien", "Ordre perdu", { orderOnly: true });
+      const ago = new Date(Date.now() - 31 * 60_000).toISOString();
+      expect((await admin.from("missions").update({ last_activity_at: ago }).eq("id", m.id)).error).toBeNull();
+      expect((await admin.rpc("mission_sweep")).error).toBeNull();
+      const r = await row(m.id);
+      expect(r.state).toBe("echouee");
+      expect(r.report_short).toBe("Ordre non reçu : délai dépassé.");
+      expect(r.report).toMatchObject({ failure: "délai dépassé" });
+    });
+
+    it("the old 3-argument mission_create no longer exists", async () => {
+      const old = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: `${TAG} vieux`, p_urgent: false });
+      expect(old.error).not.toBeNull();
+    });
   });
 
   it("cron job qg-missions-sweep exists with schedule */15 * * * *", () => {

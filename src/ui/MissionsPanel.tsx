@@ -76,6 +76,7 @@ export function MissionsPanel({ missions, me, getName, projects, actions, naviga
                       <small>
                         {projectName(m.project_id)}
                         {m.urgent && " · urgent"}
+                        {m.order_only && <b className="oo"> · ordre only</b>}
                       </small>
                       {excerpt(m.what)}
                     </span>
@@ -152,6 +153,7 @@ function MissionCard({ m, project, projectName, isMaxime, nameOf, actions, navig
         <small>
           {projectName}
           {m.urgent && " · urgent"}
+          {m.order_only && <b className="oo"> · ordre only</b>}
         </small>
       </div>
 

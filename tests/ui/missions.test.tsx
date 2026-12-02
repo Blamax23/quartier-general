@@ -1,12 +1,14 @@
 import "./setup";
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ActionResult } from "@/app/actionResult";
+import type { AgentId } from "@/data/agents";
 import type { MissionRow, ProjectRow } from "@/data/missions";
 import { createMissionsStore, type MissionsClient } from "@/office/missions";
 import type { OfficeMe } from "@/office/store";
 import type { MissionActions } from "@/ui/commands";
+import { AgentPanel } from "@/ui/AgentPanel";
 import { Office, type OfficeDeps } from "@/ui/Office";
 import { TopBar } from "@/ui/TopBar";
 import { ADRIEN, MAXIME, deskStates, fakeRenderer, fakeSource, fakeWorld, mkStore } from "./helpers";
@@ -38,6 +40,7 @@ function mission(p: Partial<MissionRow> = {}): MissionRow {
     project_id: "adrille-rallye",
     what: "Ajouter un classement en direct sur la page du rallye",
     urgent: false,
+    order_only: false,
     state: "en_attente_maxime",
     size: "petite",
     lead: "lea",
@@ -94,6 +97,32 @@ function renderBar(me: OfficeMe, rows: MissionRow[] = [], projects: ProjectRow[]
   return { ...view, store, missions, actions, navigate };
 }
 
+/** Fiche d'un agent avec la zone « Écrire à … » branchée (brouillon gardé par le harnais). */
+function renderPanel(me: OfficeMe, id: AgentId = me.agentId as AgentId, projects: ProjectRow[] = PROJECTS) {
+  const store = mkStore(me);
+  const actions = fakeActions();
+  const navigate = vi.fn();
+  const onDone = vi.fn();
+  function Harness() {
+    const [draft, setDraft] = useState("");
+    return (
+      <AgentPanel
+        id={id}
+        store={store}
+        agents={() => deskStates()}
+        onClose={vi.fn()}
+        onOpenAgent={vi.fn()}
+        onOpenTool={vi.fn()}
+        onRename={vi.fn(async () => null)}
+        onEditLook={vi.fn()}
+        mission={{ projects, createMission: actions.createMission, navigate, draft, onDraftChange: setDraft, onDone }}
+      />
+    );
+  }
+  const view = render(<Harness />);
+  return { ...view, store, actions, navigate, onDone };
+}
+
 function openMission(what: RegExp | string = /classement en direct/) {
   fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
   const panel = screen.getByRole("region", { name: "Missions" });
@@ -104,72 +133,98 @@ function openMission(what: RegExp | string = /classement en direct/) {
 describe("Missions UI", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("Demander opens the form; Envoyer disabled under 3 characters", async () => {
-    const { actions } = renderBar(MAXIME);
-    expect(screen.queryByRole("form", { name: "Demander une fonctionnalité" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
-    const form = screen.getByRole("form", { name: "Demander une fonctionnalité" });
+  it("own panel: « Écrire à Maxime »; Envoyer disabled under 3 characters; sends urgent + ordre only", async () => {
+    const { actions, onDone } = renderPanel(MAXIME);
+    const form = screen.getByRole("form", { name: "Écrire à Maxime" });
     const send = within(form).getByRole("button", { name: "Envoyer" });
     expect(send).toBeDisabled();
-    const what = within(form).getByLabelText("Que veux-tu ?");
+    const what = within(form).getByLabelText("Directive");
     fireEvent.change(what, { target: { value: "ab" } });
     expect(send).toBeDisabled();
     fireEvent.change(what, { target: { value: "  ab  " } });
     expect(send).toBeDisabled();
     fireEvent.change(what, { target: { value: "abc" } });
     expect(send).toBeEnabled();
+    expect(within(form).queryByText(/sans développement ni PR/)).toBeNull();
     fireEvent.click(within(form).getByLabelText("Urgent"));
+    fireEvent.click(within(form).getByLabelText("Ordre only"));
+    expect(within(form).getByText(/sans développement ni PR/)).toBeInTheDocument();
     await act(async () => {
       fireEvent.click(send);
     });
-    expect(actions.createMission).toHaveBeenCalledWith("adrille-rallye", "abc", true);
-    // envoyé : le formulaire se referme
-    expect(screen.queryByRole("form", { name: "Demander une fonctionnalité" })).toBeNull();
+    expect(actions.createMission).toHaveBeenCalledWith("adrille-rallye", "abc", true, true);
+    expect(onDone).toHaveBeenCalledWith(undefined, true);
+    // envoyé : brouillon et coches remis à zéro
+    expect(what).toHaveValue("");
+    expect(within(form).getByLabelText("Urgent")).not.toBeChecked();
+    expect(within(form).getByLabelText("Ordre only")).not.toBeChecked();
+  });
+
+  it("each account writes only on its own panel", () => {
+    renderPanel(ADRIEN);
+    expect(screen.getByRole("form", { name: "Écrire à Adrien" })).toBeInTheDocument();
+    cleanupRender();
+    for (const [me, id] of [[ADRIEN, "maxime"], [MAXIME, "adrien"], [MAXIME, "lea"], [ADRIEN, "nina"]] as const) {
+      renderPanel(me, id);
+      expect(screen.getByRole("complementary", { name: "Fiche agent" })).toBeInTheDocument();
+      expect(screen.queryByRole("form", { name: /^Écrire à/ })).toBeNull();
+      cleanupRender();
+    }
+  });
+
+  it("the top bar no longer has a « Demander » button", () => {
+    renderBar(MAXIME);
+    expect(screen.queryByRole("button", { name: /Demander/ })).toBeNull();
   });
 
   it("Envoyer is disabled while sending and shows the server error", async () => {
-    const { actions, navigate } = renderBar(ADRIEN);
+    const { actions, navigate } = renderPanel(ADRIEN);
     let resolve!: (r: ActionResult) => void;
     actions.createMission.mockImplementationOnce(() => new Promise((r) => (resolve = r)));
-    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
-    const form = screen.getByRole("form", { name: "Demander une fonctionnalité" });
-    fireEvent.change(within(form).getByLabelText("Que veux-tu ?"), { target: { value: "Une galerie photo" } });
+    const form = screen.getByRole("form", { name: "Écrire à Adrien" });
+    fireEvent.change(within(form).getByLabelText("Directive"), { target: { value: "Une galerie photo" } });
     fireEvent.change(within(form).getByLabelText("Projet"), { target: { value: "site-studio" } });
     const send = within(form).getByRole("button", { name: "Envoyer" });
     fireEvent.click(send);
     expect(send).toBeDisabled();
-    expect(actions.createMission).toHaveBeenCalledWith("site-studio", "Une galerie photo", false);
+    expect(actions.createMission).toHaveBeenCalledWith("site-studio", "Une galerie photo", false, false);
     await act(async () => resolve({ ok: false, error: "Session expirée.", status: 401 }));
     expect(within(form).getByRole("alert")).toHaveTextContent("Session expirée.");
     expect(navigate).toHaveBeenCalledWith("/login");
     expect(send).toBeEnabled();
+    // refusée : le brouillon reste pour réessayer
+    expect(within(form).getByLabelText("Directive")).toHaveValue("Une galerie photo");
   });
 
-  it("« enregistrée mais pas démarrée »: clears the draft, closes the form and reports it in the feed", async () => {
-    const { actions, store } = renderBar(ADRIEN);
+  it("« enregistrée mais pas démarrée »: clears the draft and reports the notice", async () => {
+    const { actions, onDone } = renderPanel(ADRIEN);
     const notStarted = "La demande est enregistrée mais le robot n'a pas pu démarrer.";
     actions.createMission.mockResolvedValueOnce({ ok: false, error: notStarted });
-    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
-    fireEvent.change(screen.getByLabelText("Que veux-tu ?"), { target: { value: "Un mode sombre" } });
+    fireEvent.change(screen.getByLabelText("Directive"), { target: { value: "Un mode sombre" } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Envoyer" }));
     });
-    expect(screen.queryByRole("form", { name: "Demander une fonctionnalité" })).toBeNull();
-    const feed = store.feed().map((e) => e.text);
-    expect(feed.some((t) => t.includes(notStarted))).toBe(true);
-    expect(feed).not.toContain("📨 Demande envoyée");
-    // le brouillon est vidé : rouvrir ne propose pas de renvoyer le doublon
-    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
-    expect(screen.getByLabelText("Que veux-tu ?")).toHaveValue("");
+    expect(onDone).toHaveBeenCalledWith(notStarted, false);
+    expect(screen.getByLabelText("Directive")).toHaveValue("");
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(actions.createMission).toHaveBeenCalledTimes(1);
   });
 
   it("site-studio is labelled « pas encore de dépôt »", () => {
-    renderBar(MAXIME);
-    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
+    renderPanel(MAXIME);
     const select = screen.getByLabelText("Projet");
     const options = within(select).getAllByRole("option").map((o) => o.textContent);
     expect(options).toEqual(["Adrille Rallye", "Site du studio (pas encore de dépôt)"]);
+  });
+
+  it("an ordre-only mission is tagged in the list and in its card", () => {
+    renderBar(MAXIME, [mission({ state: "terminee", order_only: true, what: "Ordre de test" })]);
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    const panel = screen.getByRole("region", { name: "Missions" });
+    const item = within(panel).getByRole("button", { name: /Ordre de test/ });
+    expect(item).toHaveTextContent("ordre only");
+    fireEvent.click(item);
+    expect(within(screen.getByRole("region", { name: "Missions" })).getByText(/ordre only/)).toBeInTheDocument();
   });
 
   it("the list shows state, project and excerpt", () => {
@@ -293,8 +348,6 @@ describe("Missions UI", () => {
       });
     for (const me of [MAXIME, ADRIEN]) {
       renderBar(me, [full()]);
-      fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
-      expect(document.body.textContent).not.toMatch(/\bToi\b/i);
       openMission();
       expect(document.body.textContent).not.toMatch(/\bToi\b/i);
       cleanupRender();
@@ -348,25 +401,6 @@ describe("Missions UI", () => {
     expect(within(panel).getByRole("button", { name: "Go" })).toBeDisabled();
     expect(within(panel).getByRole("button", { name: "Refuser" })).toBeDisabled();
   });
-
-  it("a draft survives outside clicks and Escape; success closes and confirms", async () => {
-    const { store } = renderBar(ADRIEN);
-    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
-    const what = screen.getByLabelText("Que veux-tu ?");
-    fireEvent.change(what, { target: { value: "Un mode sombre" } });
-    fireEvent.pointerDown(document.body);
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.getByRole("form", { name: "Demander une fonctionnalité" })).toBeInTheDocument();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Envoyer" }));
-    });
-    expect(screen.queryByRole("form", { name: "Demander une fonctionnalité" })).toBeNull();
-    expect(store.feed().map((e) => e.text)).toContain("📨 Demande envoyée");
-    // formulaire vide : Échap le referme comme les autres menus
-    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
-    fireEvent.keyDown(document, { key: "Escape" });
-    expect(screen.queryByRole("form", { name: "Demander une fonctionnalité" })).toBeNull();
-  });
 });
 
 /* ---------- Office : chargement, temps réel, relance de la file ---------- */
@@ -400,6 +434,13 @@ const flush = () =>
   act(async () => {
     await new Promise((r) => setTimeout(r, 0));
   });
+
+/** Ouvre sa propre fiche depuis le menu Équipe. */
+function openOwnPanel(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: /Équipe/ }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "Équipe" })).getByRole("menuitem", { name: new RegExp(name) }));
+  return screen.getByRole("form", { name: `Écrire à ${name}` });
+}
 
 function mountOffice(me: OfficeMe, rows: MissionRow[], strict = false, deferProjects = false) {
   const src = fakeSource();
@@ -442,8 +483,31 @@ describe("Office missions", () => {
     expect(opts.fakeFeatureRequests).toBe(false);
     const btn = screen.getByRole("button", { name: /^Missions/ });
     expect(btn.querySelector(".hq-pill")).toHaveTextContent("1");
-    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
+    openOwnPanel("Maxime");
     expect(within(screen.getByLabelText("Projet")).getAllByRole("option")).toHaveLength(2);
+  });
+
+  it("a draft survives closing the panel; sending confirms in the feed (ordre only too)", async () => {
+    const { actions } = mountOffice(ADRIEN, []);
+    await flush();
+    let form = openOwnPanel("Adrien");
+    fireEvent.change(within(form).getByLabelText("Directive"), { target: { value: "Un mode sombre" } });
+    fireEvent.click(screen.getByRole("button", { name: "Fermer" }));
+    expect(screen.queryByRole("form", { name: "Écrire à Adrien" })).toBeNull();
+    form = openOwnPanel("Adrien");
+    expect(within(form).getByLabelText("Directive")).toHaveValue("Un mode sombre");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Envoyer" }));
+    });
+    expect(actions.createMission).toHaveBeenLastCalledWith("adrille-rallye", "Un mode sombre", false, false);
+    expect(document.body.textContent).toContain("📨 Directive envoyée");
+    fireEvent.change(within(form).getByLabelText("Directive"), { target: { value: "Un ordre test" } });
+    fireEvent.click(within(form).getByLabelText("Ordre only"));
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Envoyer" }));
+    });
+    expect(actions.createMission).toHaveBeenLastCalledWith("adrille-rallye", "Un ordre test", false, true);
+    expect(document.body.textContent).toContain("📨 Ordre envoyé (ordre only)");
   });
 
   it("reads projects without the missions cap and re-reads them when Missions opens", async () => {
@@ -472,9 +536,9 @@ describe("Office missions", () => {
     await flush();
     const linked = PROJECTS.map((p) => (p.id === "site-studio" ? { ...p, repo: "Blamax23/Studio" } : p));
     await act(async () => mc.pendingProjects[0](PROJECTS));
-    // Missions puis Demander juste après : deux lectures se chevauchent
+    // Missions puis sa fiche juste après : deux lectures se chevauchent
     fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Demander/ }));
+    openOwnPanel("Maxime");
     expect(mc.pendingProjects).toHaveLength(3);
     // la plus récente répond d'abord (dépôt relié), l'ancienne ensuite (sans dépôt)
     await act(async () => mc.pendingProjects[2](linked));

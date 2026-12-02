@@ -98,6 +98,8 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
     }),
   );
   const [projects, setProjects] = useState<readonly ProjectRow[]>([]);
+  /** Directive en cours d'écriture sur sa propre fiche : survit à la fermeture de la fiche. */
+  const [missionDraft, setMissionDraft] = useState("");
   useStoreVersion(store);
 
   const commands = useMemo(() => createCommands(store, deps.actions, deps.navigate), [store, deps]);
@@ -242,7 +244,7 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
       (e) => console.warn("[QG] projets : lecture impossible", e),
     );
   }, []);
-  /** À chaque ouverture de Missions ou Demander : un dépôt relié entre-temps active Go sans recharger. */
+  /** À chaque ouverture de Missions ou de sa fiche : un dépôt relié entre-temps active Go sans recharger. */
   const refreshProjects = useCallback(() => {
     if (missionsLink.current) readProjects(missionsLink.current);
   }, [readProjects]);
@@ -432,6 +434,20 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
             onOpenTool={openTool}
             onRename={commands.rename}
             onEditLook={() => setEditingLook(true)}
+            mission={{
+              projects,
+              createMission: deps.missionActions.createMission,
+              navigate: deps.navigate,
+              draft: missionDraft,
+              onDraftChange: setMissionDraft,
+              onOpen: refreshProjects,
+              onDone: (notice, orderOnly) =>
+                store.pushEvent(
+                  notice
+                    ? { at: new Date(), kind: "work", text: `⚠️ ${notice}` }
+                    : { at: new Date(), kind: "life", text: orderOnly ? "📨 Ordre envoyé (ordre only)" : "📨 Directive envoyée" },
+                ),
+            }}
           />
         )
       )}

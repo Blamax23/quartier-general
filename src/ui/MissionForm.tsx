@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { MISSION_NOT_STARTED, handleActionResult } from "@/app/actionResult";
 import type { ProjectRow } from "@/data/missions";
 import type { MissionActions } from "./commands";
@@ -13,37 +13,35 @@ const NETWORK_ERROR = "Envoi impossible, réessaie dans un instant.";
 export const projectLabel = (p: ProjectRow) => (p.repo ? p.name : `${p.name} (pas encore de dépôt)`);
 
 export interface MissionFormProps {
+  /** Prénom affiché de l'agent à qui l'on écrit (le sien : Maxime ou Adrien). */
+  to: string;
   projects: readonly ProjectRow[];
   createMission: MissionActions["createMission"];
   navigate(href: string): void;
+  /** Texte en cours, gardé par le parent : il survit à la fermeture de la fiche. */
+  draft: string;
+  onDraftChange(value: string): void;
   /**
-   * Appelé une fois la demande enregistrée par le serveur. `notice` est présent si elle est
-   * enregistrée mais que le robot n'a pas démarré : à montrer, sans renvoyer la demande.
+   * Appelé une fois la directive enregistrée par le serveur. `notice` est présent si elle est
+   * enregistrée mais que le robot n'a pas démarré : à montrer, sans la renvoyer.
    */
-  onDone(notice?: string): void;
-  /** Vrai tant qu'un brouillon existe ou qu'un envoi est en cours (le menu ne doit pas se refermer seul). */
-  onLockChange?(locked: boolean): void;
+  onDone(notice: string | undefined, orderOnly: boolean): void;
 }
 
-/** Demander une fonctionnalité : texte libre, projet, urgence. */
-export function MissionForm({ projects, createMission, navigate, onDone, onLockChange }: MissionFormProps) {
+/** Écrire à son propre agent depuis sa fiche : texte libre, projet, urgence, ordre only. */
+export function MissionForm({ to, projects, createMission, navigate, draft, onDraftChange, onDone }: MissionFormProps) {
   const ids = useId();
-  const [what, setWhat] = useState("");
   const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
   const [urgent, setUrgent] = useState(false);
+  const [orderOnly, setOrderOnly] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // les projets arrivent après le montage : le premier devient le choix par défaut
   const project = projects.find((p) => p.id === projectId)?.id ?? projects[0]?.id ?? "";
-  const text = what.trim();
+  const text = draft.trim();
   const valid = text.length >= WHAT_MIN && text.length <= WHAT_MAX && project !== "";
-  const locked = sending || what !== "";
-
-  useEffect(() => {
-    onLockChange?.(locked);
-  }, [locked, onLockChange]);
-  useEffect(() => () => onLockChange?.(false), [onLockChange]);
+  const title = `Écrire à ${to}`;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,32 +50,32 @@ export function MissionForm({ projects, createMission, navigate, onDone, onLockC
     setError(null);
     let err: string | null;
     try {
-      err = handleActionResult(await createMission(project, text, urgent), navigate);
+      err = handleActionResult(await createMission(project, text, urgent, orderOnly), navigate);
     } catch {
       err = NETWORK_ERROR;
     }
     setSending(false);
-    if (err === MISSION_NOT_STARTED) {
-      // la mission existe déjà : vider le brouillon évite un doublon
-      setWhat("");
-      onDone(err);
-    } else if (err) setError(err);
-    else {
-      setWhat("");
-      onDone();
+    if (err && err !== MISSION_NOT_STARTED) {
+      setError(err);
+      return;
     }
+    // enregistrée (démarrée ou non) : vider le brouillon évite un doublon
+    onDraftChange("");
+    setUrgent(false);
+    setOrderOnly(false);
+    onDone(err ?? undefined, orderOnly);
   };
 
   return (
-    <form className="hq-card hq-menu hq-ask" aria-label="Demander une fonctionnalité" onSubmit={submit}>
-      <h5>Demander une fonctionnalité</h5>
-      <label htmlFor={`${ids}-what`}>Que veux-tu ?</label>
+    <form className="hq-write" aria-label={title} onSubmit={submit}>
+      <h4>{title}</h4>
+      <label htmlFor={`${ids}-what`}>Directive</label>
       <textarea
         id={`${ids}-what`}
-        value={what}
+        value={draft}
         maxLength={WHAT_MAX}
         rows={4}
-        onChange={(e) => setWhat(e.target.value)}
+        onChange={(e) => onDraftChange(e.target.value)}
         placeholder="Décris la fonctionnalité ou le bug…"
       />
       <label htmlFor={`${ids}-project`}>Projet</label>
@@ -92,10 +90,17 @@ export function MissionForm({ projects, createMission, navigate, onDone, onLockC
           ))}
         </select>
       )}
-      <label className="chk">
-        <input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
-        Urgent
-      </label>
+      <div className="chks">
+        <label className="chk">
+          <input type="checkbox" checked={urgent} onChange={(e) => setUrgent(e.target.checked)} />
+          Urgent
+        </label>
+        <label className="chk" title="L'agent reçoit et trie la directive, mais personne ne la développe.">
+          <input type="checkbox" checked={orderOnly} onChange={(e) => setOrderOnly(e.target.checked)} />
+          Ordre only
+        </label>
+      </div>
+      {orderOnly && <p className="note">Test : l’agent reçoit et trie la directive, sans développement ni PR.</p>}
       {error && (
         <p className="err" role="alert">
           {error}
