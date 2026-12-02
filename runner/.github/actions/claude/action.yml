@@ -71,6 +71,35 @@ runs:
           --allowedTools "${{ inputs.allowed_tools }}"
           --disallowedTools "WebFetch,WebSearch"
 
+    # L'action n'affiche pas sa sortie complète (show_full_output: false) : sans cette étape,
+    # un échec immédiat (authentification, quota, modèle) ne laisse aucun motif lisible.
+    - name: Motif de l'échec de Claude
+      if: failure()
+      shell: bash
+      env:
+        EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+      run: |
+        node - "${EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}" <<'NODE'
+        const fs = require('node:fs');
+        let messages = [];
+        try {
+          messages = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+        } catch {
+          messages = [];
+        }
+        if (!Array.isArray(messages)) messages = [];
+        const result = [...messages].reverse().find((m) => m && m.type === 'result');
+        const errors = messages
+          .filter((m) => m && m.type === 'assistant' && Array.isArray(m.message?.content))
+          .flatMap((m) => m.message.content.filter((c) => c && c.type === 'text').map((c) => c.text));
+        const reason = String(
+          (result && typeof result.result === 'string' && result.result) || errors.at(-1) || 'motif inconnu (aucun message de résultat)',
+        )
+          .replace(/\s+/g, ' ')
+          .slice(0, 400);
+        console.log(`::error title=Claude a échoué::${reason}`);
+        NODE
+
     - name: Réponse finale de Claude
       id: result
       shell: bash
