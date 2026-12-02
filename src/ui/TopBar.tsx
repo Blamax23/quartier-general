@@ -124,6 +124,7 @@ export function TopBar({
             projects={projects}
             actions={missionActions}
             navigate={navigate}
+            onProjectsChanged={onMissionsOpen}
           />
         )}
       </div>

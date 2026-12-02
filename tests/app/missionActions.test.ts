@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createMissionCore, decideMissionCore, kickMissionsCore, retryMissionCore } from "@/app/actionsCore";
+import { createMissionCore, decideMissionCore, kickMissionsCore, retryMissionCore, saveProjectCore, setProjectHiddenCore } from "@/app/actionsCore";
 
 type RpcResult = { data: unknown[] | null; error: { code: string; message: string } | null };
 
@@ -133,5 +133,33 @@ describe("auth", () => {
       await kickMissionsCore(f.db, d),
     ]) expect(r).toMatchObject({ ok: false, status: 401 });
     expect(f.rpcCalls).toEqual([]);
+  });
+});
+
+describe("projects", () => {
+  it("saveProject trims and calls project_save (null id = new project)", async () => {
+    const f = fake({ rpc: { project_save: ok(["lincea"]) } });
+    expect(await saveProjectCore(f.db, null, "  Lincea ", " Blamax23/Lincea ", " main ")).toEqual({ ok: true });
+    expect(f.rpcCalls[0]).toEqual({
+      fn: "project_save",
+      args: { p_id: null, p_name: "Lincea", p_repo: "Blamax23/Lincea", p_default_branch: "main" },
+    });
+  });
+  it("saveProject validates the name before any RPC and maps 42501", async () => {
+    const f = fake();
+    expect(await saveProjectCore(f.db, null, "   ", "", "main")).toMatchObject({ ok: false });
+    expect(f.rpcCalls).toEqual([]);
+    const denied = fake({ rpc: { project_save: fail("42501", "x") } });
+    expect(await saveProjectCore(denied.db, "p1", "Nom", "", "main")).toMatchObject({
+      ok: false, status: 403, error: "Seul Maxime peut gérer les projets.",
+    });
+    const refused = fake({ rpc: { project_save: fail("P0001", "Un projet porte déjà ce nom.") } });
+    expect(await saveProjectCore(refused.db, null, "Nom", "", "main")).toEqual({ ok: false, error: "Un projet porte déjà ce nom." });
+  });
+  it("setProjectHidden calls project_set_hidden and rejects bad input", async () => {
+    const f = fake({ rpc: { project_set_hidden: ok([]) } });
+    expect(await setProjectHiddenCore(f.db, "p1", true)).toEqual({ ok: true });
+    expect(f.rpcCalls[0]).toEqual({ fn: "project_set_hidden", args: { p_id: "p1", p_hidden: true } });
+    expect(await setProjectHiddenCore(f.db, "p1", "oui" as unknown as boolean)).toEqual({ ok: false, error: "Requête invalide." });
   });
 });

@@ -31,14 +31,16 @@ export interface MissionFormProps {
 /** Écrire à son propre agent depuis sa fiche : texte libre, projet, urgence, ordre only. */
 export function MissionForm({ to, projects, createMission, navigate, draft, onDraftChange, onDone }: MissionFormProps) {
   const ids = useId();
-  const [projectId, setProjectId] = useState(projects[0]?.id ?? "");
+  // un projet masqué ne reçoit plus de demandes
+  const open = projects.filter((p) => !p.hidden);
+  const [projectId, setProjectId] = useState(open[0]?.id ?? "");
   const [urgent, setUrgent] = useState(false);
   const [orderOnly, setOrderOnly] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // les projets arrivent après le montage : le premier devient le choix par défaut
-  const project = projects.find((p) => p.id === projectId)?.id ?? projects[0]?.id ?? "";
+  const project = open.find((p) => p.id === projectId)?.id ?? open[0]?.id ?? "";
   const text = draft.trim();
   const valid = text.length >= WHAT_MIN && text.length <= WHAT_MAX && project !== "";
   const title = `Écrire à ${to}`;
@@ -79,11 +81,11 @@ export function MissionForm({ to, projects, createMission, navigate, draft, onDr
         placeholder="Décris la fonctionnalité ou le bug…"
       />
       <label htmlFor={`${ids}-project`}>Projet</label>
-      {projects.length === 0 ? (
+      {open.length === 0 ? (
         <p className="note">Aucun projet pour l’instant.</p>
       ) : (
         <select id={`${ids}-project`} value={project} onChange={(e) => setProjectId(e.target.value)}>
-          {projects.map((p) => (
+          {open.map((p) => (
             <option key={p.id} value={p.id}>
               {projectLabel(p)}
             </option>

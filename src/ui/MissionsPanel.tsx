@@ -9,6 +9,7 @@ import type { OfficeMe } from "@/office/store";
 import { AGENT_BY_ID } from "./agentInfo";
 import type { MissionActions } from "./commands";
 import { useStoreVersion } from "./hooks";
+import { ProjectsAdmin } from "./ProjectsAdmin";
 
 const EXCERPT_MAX = 60;
 const NETWORK_ERROR = "Action impossible, réessaie dans un instant.";
@@ -32,14 +33,18 @@ export interface MissionsPanelProps {
   me: OfficeMe;
   getName(id: AgentId): string;
   projects: readonly ProjectRow[];
-  actions: Pick<MissionActions, "decideMission" | "retryMission">;
+  actions: Pick<MissionActions, "decideMission" | "retryMission" | "saveProject" | "setProjectHidden">;
   navigate(href: string): void;
+  /** Relit les projets (après une modification dans « Gérer les projets »). */
+  onProjectsChanged?(): void;
 }
 
 /** Missions : la liste, puis la fiche d'une mission ; Maxime y décide et relance. */
-export function MissionsPanel({ missions, me, getName, projects, actions, navigate }: MissionsPanelProps) {
+export function MissionsPanel({ missions, me, getName, projects, actions, navigate, onProjectsChanged }: MissionsPanelProps) {
   useStoreVersion(missions);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [managing, setManaging] = useState(false);
+  const isMaxime = me.agentId === "maxime";
   const byProject = new Map(projects.map((p) => [p.id, p]));
   const projectName = (id: string) => byProject.get(id)?.name ?? id;
   const nameOf = (id: string | null) => (id && AGENT_BY_ID.has(id as AgentId) ? getName(id as AgentId) : "—");
@@ -47,13 +52,21 @@ export function MissionsPanel({ missions, me, getName, projects, actions, naviga
 
   return (
     <div className="hq-card hq-menu hq-missions" role="region" aria-label="Missions">
-      {open ? (
+      {managing && isMaxime ? (
+        <ProjectsAdmin
+          projects={projects}
+          actions={actions}
+          navigate={navigate}
+          onChanged={() => onProjectsChanged?.()}
+          onBack={() => setManaging(false)}
+        />
+      ) : open ? (
         <MissionCard
           key={open.id}
           m={open}
           project={byProject.get(open.project_id)}
           projectName={projectName(open.project_id)}
-          isMaxime={me.agentId === "maxime"}
+          isMaxime={isMaxime}
           nameOf={nameOf}
           actions={actions}
           navigate={navigate}
@@ -61,7 +74,14 @@ export function MissionsPanel({ missions, me, getName, projects, actions, naviga
         />
       ) : (
         <>
-          <h5>Missions</h5>
+          <div className="mhd">
+            <h5>Missions</h5>
+            {isMaxime && (
+              <button type="button" className="manage" onClick={() => setManaging(true)}>
+                Gérer les projets
+              </button>
+            )}
+          </div>
           {missions.list().length === 0 ? (
             <div className="log">Aucune mission pour l’instant.</div>
           ) : (

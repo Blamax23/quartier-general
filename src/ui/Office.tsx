@@ -4,6 +4,8 @@ import "./ui.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createMission,
+  saveProject,
+  setProjectHidden,
   decideMission,
   kickMissions,
   renameAgent,
@@ -62,7 +64,7 @@ const DEFAULT_DEPS: OfficeDeps = {
   actions: { renameAgent, saveMyLook, setToolConnected, signOut },
   realtimeClient: () => createClient() as unknown as RealtimeClient & ReadClient,
   missionsClient: () => createClient() as unknown as MissionsClient,
-  missionActions: { createMission, decideMission, retryMission, kickMissions },
+  missionActions: { createMission, decideMission, retryMission, kickMissions, saveProject, setProjectHidden },
   logoImages: loadLogoBadges,
   navigate: (href) => window.location.assign(href),
 };
@@ -233,7 +235,7 @@ export function Office({ init, deps: overrides }: { init: OfficeInit; deps?: Par
   const readProjects = useCallback((link: { client: MissionsClient }) => {
     const seq = ++projectsSeq.current;
     Promise.resolve(
-      link.client.from("projects").select("id, name, repo, default_branch").order("name", { ascending: true }).limit(PROJECTS_MAX),
+      link.client.from("projects").select("id, name, repo, default_branch, hidden").order("name", { ascending: true }).limit(PROJECTS_MAX),
     ).then(
       ({ data, error }) => {
         // montage défait, ou lecture plus récente lancée entre-temps (réponses dans le désordre)

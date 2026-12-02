@@ -96,4 +96,24 @@ test.describe("fiche agent et cadrage", () => {
     await page.getByRole("menu", { name: "Équipe" }).getByRole("menuitem", { name: /Adrien/ }).click();
     await expect(panel.getByRole("form", { name: /^Écrire à/ })).toHaveCount(0);
   });
+
+  test("« Gérer les projets » liste les projets sans débordement (rien n'est modifié)", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await login(page);
+    await page.getByRole("button", { name: /^Missions/ }).click();
+    await page.getByRole("button", { name: "Gérer les projets" }).click();
+    const list = page.getByRole("region", { name: "Projets" });
+    await expect(list.getByText("Blamax23/ARWebsite · main")).toBeVisible();
+    await expect(list.getByText("AR-eggs", { exact: true })).toBeVisible();
+    const clipped = await list.evaluate((root) =>
+      [root, ...root.querySelectorAll("*")]
+        .filter((el) => el.scrollWidth > el.clientWidth + 1)
+        .map((el) => `${el.tagName.toLowerCase()}.${el.className} ${el.scrollWidth}>${el.clientWidth}`),
+    );
+    expect(clipped, `éléments débordants :\n${clipped.join("\n")}`).toEqual([]);
+    await page.locator(".hq-missions").screenshot({ path: "test-results/gerer-les-projets.png" });
+    await list.getByRole("button", { name: "Modifier Site du studio" }).click();
+    await expect(page.getByRole("form", { name: "Modifier Site du studio" })).toBeVisible();
+    await page.locator(".hq-missions").screenshot({ path: "test-results/modifier-un-projet.png" });
+  });
 });

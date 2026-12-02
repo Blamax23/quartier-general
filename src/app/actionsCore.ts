@@ -140,6 +140,31 @@ export async function retryMissionCore(db: SupabaseClient, dispatch: Dispatch, i
   return dispatchAll(db, dispatch, (data ?? []) as Claimed[]);
 }
 
+export async function saveProjectCore(
+  db: SupabaseClient, id: string | null, name: string, repo: string, defaultBranch: string,
+): Promise<ActionResult> {
+  const uid = await currentUserId(db);
+  if (!uid) return EXPIRED;
+  if ((id !== null && typeof id !== 'string') || typeof name !== 'string' || typeof repo !== 'string' || typeof defaultBranch !== 'string') {
+    return { ok: false, error: 'Requête invalide.' };
+  }
+  if (name.trim().length < 1 || name.trim().length > 60) return { ok: false, error: 'Le nom doit faire entre 1 et 60 caractères.' };
+  const { error } = await db.rpc('project_save', {
+    p_id: id, p_name: name.trim(), p_repo: repo.trim(), p_default_branch: defaultBranch.trim(),
+  });
+  if (error) return mapMissionError(error, 'Seul Maxime peut gérer les projets.');
+  return { ok: true };
+}
+
+export async function setProjectHiddenCore(db: SupabaseClient, id: string, hidden: boolean): Promise<ActionResult> {
+  const uid = await currentUserId(db);
+  if (!uid) return EXPIRED;
+  if (typeof id !== 'string' || typeof hidden !== 'boolean') return { ok: false, error: 'Requête invalide.' };
+  const { error } = await db.rpc('project_set_hidden', { p_id: id, p_hidden: hidden });
+  if (error) return mapMissionError(error, 'Seul Maxime peut gérer les projets.');
+  return { ok: true };
+}
+
 export async function kickMissionsCore(db: SupabaseClient, dispatch: Dispatch): Promise<ActionResult> {
   const uid = await currentUserId(db);
   if (!uid) return EXPIRED;

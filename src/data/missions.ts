@@ -78,4 +78,6 @@ export interface ProjectRow {
   name: string;
   repo: string | null;
   default_branch: string;
+  /** Masqué par Maxime : plus de nouvelle mission, l'historique reste lisible. */
+  hidden: boolean;
 }

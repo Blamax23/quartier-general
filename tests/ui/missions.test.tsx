@@ -21,12 +21,14 @@ vi.mock("@/app/actions", () => ({
   decideMission: vi.fn(async () => ({ ok: true })),
   retryMission: vi.fn(async () => ({ ok: true })),
   kickMissions: vi.fn(async () => ({ ok: true })),
+  saveProject: vi.fn(async () => ({ ok: true })),
+  setProjectHidden: vi.fn(async () => ({ ok: true })),
   signOut: vi.fn(async () => undefined),
 }));
 
 const PROJECTS: ProjectRow[] = [
-  { id: "adrille-rallye", name: "Adrille Rallye", repo: "Blamax23/ARWebsite", default_branch: "main" },
-  { id: "site-studio", name: "Site du studio", repo: null, default_branch: "main" },
+  { id: "adrille-rallye", name: "Adrille Rallye", repo: "Blamax23/ARWebsite", default_branch: "main", hidden: false },
+  { id: "site-studio", name: "Site du studio", repo: null, default_branch: "main", hidden: false },
 ];
 
 let seq = 0;
@@ -67,6 +69,8 @@ function fakeActions() {
     decideMission: vi.fn<MissionActions["decideMission"]>(ok),
     retryMission: vi.fn<MissionActions["retryMission"]>(ok),
     kickMissions: vi.fn<MissionActions["kickMissions"]>(ok),
+    saveProject: vi.fn<MissionActions["saveProject"]>(ok),
+    setProjectHidden: vi.fn<MissionActions["setProjectHidden"]>(ok),
   };
 }
 
@@ -81,6 +85,7 @@ function renderBar(me: OfficeMe, rows: MissionRow[] = [], projects: ProjectRow[]
   missions.load(rows);
   const actions = fakeActions();
   const navigate = vi.fn();
+  const onMissionsOpen = vi.fn();
   const view = render(
     <TopBar
       store={store}
@@ -92,9 +97,10 @@ function renderBar(me: OfficeMe, rows: MissionRow[] = [], projects: ProjectRow[]
       projects={projects}
       missionActions={actions}
       navigate={navigate}
+      onMissionsOpen={onMissionsOpen}
     />,
   );
-  return { ...view, store, missions, actions, navigate };
+  return { ...view, store, missions, actions, navigate, onMissionsOpen };
 }
 
 /** Fiche d'un agent avec la zone « Écrire à … » branchée (brouillon gardé par le harnais). */
@@ -225,6 +231,79 @@ describe("Missions UI", () => {
     expect(item).toHaveTextContent("ordre only");
     fireEvent.click(item);
     expect(within(screen.getByRole("region", { name: "Missions" })).getByText(/ordre only/)).toBeInTheDocument();
+  });
+
+  it("a hidden project is not offered in the form", () => {
+    renderPanel(MAXIME, "maxime", [PROJECTS[0], { ...PROJECTS[1], hidden: true }]);
+    const options = within(screen.getByLabelText("Projet")).getAllByRole("option").map((o) => o.textContent);
+    expect(options).toEqual(["Adrille Rallye"]);
+  });
+
+  it("« Gérer les projets » is offered to Maxime only", () => {
+    renderBar(ADRIEN);
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    expect(screen.queryByRole("button", { name: "Gérer les projets" })).toBeNull();
+    cleanupRender();
+    renderBar(MAXIME);
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Gérer les projets" }));
+    const list = screen.getByRole("region", { name: "Projets" });
+    expect(within(list).getByText("Blamax23/ARWebsite · main")).toBeInTheDocument();
+    expect(within(list).getByText("pas encore de dépôt")).toBeInTheDocument();
+  });
+
+  it("adds a project, reminds to install the app, and re-reads the projects", async () => {
+    const { actions, onMissionsOpen } = renderBar(MAXIME);
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    onMissionsOpen.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Gérer les projets" }));
+    fireEvent.click(screen.getByRole("button", { name: "✚ Ajouter un projet" }));
+    const form = screen.getByRole("form", { name: "Ajouter un projet" });
+    expect(within(form).getByRole("button", { name: "Enregistrer" })).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText("Nom"), { target: { value: "Lincea" } });
+    expect(within(form).queryByText(/application QG/)).toBeNull();
+    expect(within(form).getByText(/pas encore de dépôt/)).toBeInTheDocument();
+    fireEvent.change(within(form).getByLabelText("Dépôt GitHub"), { target: { value: "Blamax23/Lincea" } });
+    expect(within(form).getByText(/Installe l’application QG/)).toBeInTheDocument();
+    expect(within(form).getByLabelText("Branche par défaut")).toHaveValue("main");
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Enregistrer" }));
+    });
+    expect(actions.saveProject).toHaveBeenCalledWith(null, "Lincea", "Blamax23/Lincea", "main");
+    expect(onMissionsOpen).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("region", { name: "Projets" })).toBeInTheDocument();
+  });
+
+  it("edits a project; a refused save keeps the form open with the error", async () => {
+    const { actions } = renderBar(MAXIME);
+    actions.saveProject.mockResolvedValueOnce({ ok: false, error: "Ce dépôt est déjà relié à un autre projet." });
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Gérer les projets" }));
+    fireEvent.click(screen.getByRole("button", { name: "Modifier Site du studio" }));
+    const form = screen.getByRole("form", { name: "Modifier Site du studio" });
+    expect(within(form).getByLabelText("Nom")).toHaveValue("Site du studio");
+    fireEvent.change(within(form).getByLabelText("Dépôt GitHub"), { target: { value: "Blamax23/ARWebsite" } });
+    await act(async () => {
+      fireEvent.click(within(form).getByRole("button", { name: "Enregistrer" }));
+    });
+    expect(actions.saveProject).toHaveBeenCalledWith("site-studio", "Site du studio", "Blamax23/ARWebsite", "main");
+    expect(within(form).getByRole("alert")).toHaveTextContent("déjà relié");
+  });
+
+  it("hides then shows a project again", async () => {
+    const { actions } = renderBar(MAXIME, [], [PROJECTS[0], { ...PROJECTS[1], hidden: true }]);
+    fireEvent.click(screen.getByRole("button", { name: /^Missions/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Gérer les projets" }));
+    const list = screen.getByRole("region", { name: "Projets" });
+    expect(within(list).getByText(/· masqué/)).toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(within(list).getByRole("button", { name: "Masquer Adrille Rallye" }));
+    });
+    expect(actions.setProjectHidden).toHaveBeenCalledWith("adrille-rallye", true);
+    await act(async () => {
+      fireEvent.click(within(list).getByRole("button", { name: "Réafficher Site du studio" }));
+    });
+    expect(actions.setProjectHidden).toHaveBeenLastCalledWith("site-studio", false);
   });
 
   it("the list shows state, project and excerpt", () => {

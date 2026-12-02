@@ -36,6 +36,11 @@ type Claim = { id: string; token: string };
 async function clearTestMissions() {
   const { error } = await admin.from("missions").delete().like("what", `${TAG}%`);
   expect(error).toBeNull();
+  // projets créés par les tests (nom préfixé), et projets préremplis remis visibles
+  const projects = await admin.from("projects").delete().like("name", `${TAG}%`);
+  expect(projects.error).toBeNull();
+  const shown = await admin.from("projects").update({ hidden: false }).in("id", [REPO_PROJECT, NO_REPO_PROJECT]);
+  expect(shown.error).toBeNull();
 }
 
 async function create(
@@ -149,7 +154,8 @@ describe("missions", () => {
     // les deux comptes lisent la mission
     const seen = await clients.maxime.from("missions").select("id, what").eq("id", m.id);
     expect(seen.data).toHaveLength(1);
-    const p = await clients.adrien.from("projects").select("id, repo").order("id");
+    // les comptes connectés lisent les projets
+    const p = await clients.adrien.from("projects").select("id, repo").in("id", [REPO_PROJECT, NO_REPO_PROJECT]).order("id");
     expect(p.data).toEqual([
       { id: "adrille-rallye", repo: "Blamax23/ARWebsite" },
       { id: "site-studio", repo: null },
@@ -646,6 +652,79 @@ describe("missions", () => {
     it("the old 3-argument mission_create no longer exists", async () => {
       const old = await clients.adrien.rpc("mission_create", { p_project: REPO_PROJECT, p_what: `${TAG} vieux`, p_urgent: false });
       expect(old.error).not.toBeNull();
+    });
+  });
+
+  describe("projets", () => {
+    const save = (who: Who, p: { id?: string | null; name: string; repo?: string; branch?: string }) =>
+      clients[who].rpc("project_save", {
+        p_id: p.id ?? null, p_name: p.name, p_repo: p.repo ?? "", p_default_branch: p.branch ?? "",
+      });
+    const project = async (id: string) => {
+      const { data, error } = await admin.from("projects").select("*").eq("id", id).single();
+      expect(error).toBeNull();
+      return data!;
+    };
+
+    it("the TypeScript projects are seeded", async () => {
+      const { data } = await admin.from("projects").select("id, repo, hidden").in("id", ["ar-eggs", "lincea", "quartier-general", "pokecentre", "wos-sneakers"]);
+      expect(data).toHaveLength(5);
+      expect(data!.every((p) => p.repo?.startsWith("Blamax23/") && p.hidden === false)).toBe(true);
+    });
+
+    it("maxime adds a project: id from the name, empty repo = no repo, branch main by default", async () => {
+      const r = await save("maxime", { name: `${TAG} Pax Historia` });
+      expect(r.error).toBeNull();
+      expect(r.data).toBe("qg-test-pax-historia");
+      expect(await project(r.data as string)).toMatchObject({ name: `${TAG} Pax Historia`, repo: null, default_branch: "main", hidden: false });
+      const again = await save("maxime", { name: `${TAG} Pax-Historia` });
+      expect(again.data).toBe("qg-test-pax-historia-2");
+    });
+
+    it("adrien and anon cannot manage projects", async () => {
+      expect((await save("adrien", { name: `${TAG} Interdit` })).error?.code).toBe("42501");
+      expect((await clients.adrien.rpc("project_set_hidden", { p_id: REPO_PROJECT, p_hidden: true })).error?.code).toBe("42501");
+      const a = await anon.rpc("project_save", { p_id: null, p_name: `${TAG} Anon`, p_repo: "", p_default_branch: "" });
+      expect(a.error).not.toBeNull();
+      expect((await clients.adrien.from("projects").insert({ id: "x", name: `${TAG} direct` })).error).not.toBeNull();
+    });
+
+    it("validates name, repo and branch; refuses duplicate names and repos (P0001)", async () => {
+      expect((await save("maxime", { name: "  " })).error?.code).toBe("P0001");
+      expect((await save("maxime", { name: `${TAG} A`, repo: "pas-un-depot" })).error?.code).toBe("P0001");
+      expect((await save("maxime", { name: `${TAG} A`, repo: "Blamax23/x y" })).error?.code).toBe("P0001");
+      expect((await save("maxime", { name: `${TAG} A`, branch: "-x" })).error?.code).toBe("P0001");
+      expect((await save("maxime", { name: "adrille rallye" })).error?.message).toBe("Un projet porte déjà ce nom.");
+      expect((await save("maxime", { name: `${TAG} A`, repo: "blamax23/arwebsite" })).error?.message).toBe(
+        "Ce dépôt est déjà relié à un autre projet.",
+      );
+    });
+
+    it("edits a project; the repo cannot change while a mission is queued or running", async () => {
+      const created = await save("maxime", { name: `${TAG} Studio`, repo: "Blamax23/qg-test-studio" });
+      const id = created.data as string;
+      expect((await save("maxime", { id, name: `${TAG} Studio 2`, repo: "Blamax23/qg-test-studio", branch: "dev" })).error).toBeNull();
+      expect(await project(id)).toMatchObject({ name: `${TAG} Studio 2`, default_branch: "dev" });
+      const m = await create("maxime", "Sur le studio", { project: id });
+      expect((await admin.from("missions").update({ state: "en_cours" }).eq("id", m.id)).error).toBeNull();
+      const blocked = await save("maxime", { id, name: `${TAG} Studio 2`, repo: "Blamax23/qg-test-autre", branch: "dev" });
+      expect(blocked.error?.code).toBe("P0001");
+      // le nom, lui, peut changer
+      expect((await save("maxime", { id, name: `${TAG} Studio 3`, repo: "Blamax23/qg-test-studio", branch: "dev" })).error).toBeNull();
+      expect((await save("maxime", { id: "inconnu", name: `${TAG} X` })).error?.message).toBe("Projet inconnu.");
+    });
+
+    it("a hidden project refuses new missions but keeps its history; showing it again reopens it", async () => {
+      const old = await create("adrien", "Avant masquage", { project: NO_REPO_PROJECT });
+      expect((await clients.maxime.rpc("project_set_hidden", { p_id: NO_REPO_PROJECT, p_hidden: true })).error).toBeNull();
+      const refused = await clients.adrien.rpc("mission_create", {
+        p_project: NO_REPO_PROJECT, p_what: `${TAG} Après masquage`, p_urgent: false, p_order_only: false,
+      });
+      expect(refused.error?.message).toBe("Projet inconnu.");
+      const visible = await clients.adrien.from("missions").select("id").eq("id", old.id);
+      expect(visible.data).toHaveLength(1);
+      expect((await clients.maxime.rpc("project_set_hidden", { p_id: NO_REPO_PROJECT, p_hidden: false })).error).toBeNull();
+      await create("adrien", "Après réaffichage", { project: NO_REPO_PROJECT });
     });
   });
 

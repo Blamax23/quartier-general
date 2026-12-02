@@ -18,6 +18,9 @@ export interface MissionActions {
   decideMission(id: string, go: boolean): Promise<ActionResult>;
   retryMission(id: string): Promise<ActionResult>;
   kickMissions(): Promise<ActionResult>;
+  /** Projets (compte de Maxime) : `id` nul pour en ajouter un ; `repo` vide = pas encore de dépôt. */
+  saveProject(id: string | null, name: string, repo: string, defaultBranch: string): Promise<ActionResult>;
+  setProjectHidden(id: string, hidden: boolean): Promise<ActionResult>;
 }
 
 /** Chaque commande renvoie null en cas de succès, sinon le message d'erreur à afficher. */

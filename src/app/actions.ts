@@ -5,7 +5,8 @@ import { createClient } from '@/lib/supabase/server';
 import type { ActionResult } from './actionResult';
 import { createDispatch } from '@/lib/github/dispatch';
 import {
-  createMissionCore, decideMissionCore, kickMissionsCore, renameAgentCore, retryMissionCore, saveMyLookCore, setToolConnectedCore,
+  createMissionCore, decideMissionCore, kickMissionsCore, renameAgentCore, retryMissionCore, saveMyLookCore, saveProjectCore,
+  setProjectHiddenCore, setToolConnectedCore,
 } from './actionsCore';
 
 export async function renameAgent(agentId: string, name: string): Promise<ActionResult> {
@@ -30,6 +31,14 @@ export async function decideMission(id: string, go: boolean): Promise<ActionResu
 
 export async function retryMission(id: string): Promise<ActionResult> {
   return retryMissionCore(await createClient(), createDispatch(), id);
+}
+
+export async function saveProject(id: string | null, name: string, repo: string, defaultBranch: string): Promise<ActionResult> {
+  return saveProjectCore(await createClient(), id, name, repo, defaultBranch);
+}
+
+export async function setProjectHidden(id: string, hidden: boolean): Promise<ActionResult> {
+  return setProjectHiddenCore(await createClient(), id, hidden);
 }
 
 export async function kickMissions(): Promise<ActionResult> {
